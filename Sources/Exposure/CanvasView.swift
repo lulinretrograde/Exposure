@@ -962,7 +962,7 @@ final class CanvasView: NSView, NSTextViewDelegate {
 
     func rerollHandDrawn() {
         guard let id = selectedID else { return }
-        session.edit { _ in self.replace(id) { if $0.handDrawnSeed != nil || true { $0.handDrawnSeed = UInt64.random(in: 1...UInt64.max) } } }
+        session.edit { _ in self.replace(id) { $0.handDrawnSeed = UInt64.random(in: 1...UInt64.max) } }
     }
 
     func duplicateSelected() {

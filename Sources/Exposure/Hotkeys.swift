@@ -17,7 +17,7 @@ struct Shortcut: Codable, Equatable {
         if f.contains(.control) { m |= UInt32(controlKey) }
         if f.contains(.shift) { m |= UInt32(shiftKey) }
         // Function keys may stand alone; everything else needs a modifier.
-        let isFn = (UInt32(kVK_F1)...UInt32(kVK_F20)).contains(UInt32(event.keyCode)) || Self.fKeys.keys.contains(UInt32(event.keyCode))
+        let isFn = Self.fKeys[UInt32(event.keyCode)] != nil
         guard m != 0 || isFn else { return nil }
         self.init(keyCode: UInt32(event.keyCode), modifiers: m)
     }
@@ -35,6 +35,7 @@ struct Shortcut: Codable, Equatable {
         UInt32(kVK_F1): "F1", UInt32(kVK_F2): "F2", UInt32(kVK_F3): "F3", UInt32(kVK_F4): "F4", UInt32(kVK_F5): "F5",
         UInt32(kVK_F6): "F6", UInt32(kVK_F7): "F7", UInt32(kVK_F8): "F8", UInt32(kVK_F9): "F9", UInt32(kVK_F10): "F10",
         UInt32(kVK_F11): "F11", UInt32(kVK_F12): "F12", UInt32(kVK_F13): "F13", UInt32(kVK_F14): "F14", UInt32(kVK_F15): "F15",
+        UInt32(kVK_F16): "F16", UInt32(kVK_F17): "F17", UInt32(kVK_F18): "F18", UInt32(kVK_F19): "F19", UInt32(kVK_F20): "F20",
     ]
 
     static let keyNames: [UInt32: String] = {
@@ -168,8 +169,19 @@ final class ShortcutRecorderView: NSButton {
 
     override var acceptsFirstResponder: Bool { true }
 
+    private var heldModifiers = ""
+
     func refresh() {
-        title = recording ? "Type shortcut…" : (action_?.shortcut?.display ?? "None")
+        if recording { title = heldModifiers.isEmpty ? "Type shortcut…" : heldModifiers + "…" } else {
+            title = action_?.shortcut?.display ?? "None"
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        guard recording else { return super.flagsChanged(with: event) }
+        let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        heldModifiers = (f.contains(.control) ? "⌃" : "") + (f.contains(.option) ? "⌥" : "") + (f.contains(.shift) ? "⇧" : "") + (f.contains(.command) ? "⌘" : "")
+        refresh()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -179,6 +191,7 @@ final class ShortcutRecorderView: NSButton {
     }
 
     override func resignFirstResponder() -> Bool {
+        heldModifiers = ""
         recording = false
         HotkeyCenter.shared.isSuspended = false
         return super.resignFirstResponder()
