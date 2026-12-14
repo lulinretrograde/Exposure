@@ -271,6 +271,45 @@ check("S3 dotted bucket forces path style") {
     try expect(c.objectURL(key: "a b.png")?.absoluteString == "https://s3.eu-central-1.amazonaws.com/shots.example.com/a%20b.png")
 }
 
+
+// MARK: Custom uploaders
+
+check("sxcu import and template functions") {
+    let json = """
+    {"Version":"17.0.0","Name":"Example","DestinationType":"ImageUploader, FileUploader","RequestMethod":"POST",
+     "RequestURL":"https://example.com/upload.php","Parameters":{"key":"abc"},"Headers":{"Authorization":"Basic {base64:user:pw}"},
+     "Body":"MultipartFormData","Arguments":{"name":"{filename}"},"FileFormName":"file",
+     "URL":"{json:files[0].url}","DeletionURL":"https://example.com/d/{json:files[0].id}","ErrorMessage":"{json:error}"}
+    """
+    let u = try CustomUploader.load(sxcu: Data(json.utf8))
+    try expect(u.displayName == "Example" && u.body == .multipartFormData)
+    let req = try u.makeRequest(file: Data([1, 2, 3]), fileName: "shot.png", mimeType: "image/png")
+    try expect(req.url?.absoluteString == "https://example.com/upload.php?key=abc", req.url?.absoluteString ?? "")
+    try expect(req.value(forHTTPHeaderField: "Authorization") == "Basic dXNlcjpwdw==")
+    let body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+    try expect(body.contains("name=\"name\"\r\n\r\nshot.png") && body.contains("filename=\"shot.png\""), body)
+    let r = try u.parse(response: Data(#"{"files":[{"url":"https://x.io/a.png","id":"q1"}]}"#.utf8), status: 200, headers: [:], responseURL: nil, fileName: "shot.png")
+    try expect(r == CustomUploader.Result(url: "https://x.io/a.png", thumbnailURL: nil, deletionURL: "https://example.com/d/q1"), "\(r)")
+    do {
+        _ = try u.parse(response: Data(#"{"error":"Too big"}"#.utf8), status: 413, headers: [:], responseURL: nil, fileName: "a")
+        throw Failure(description: "no error")
+    } catch let e as CustomUploader.UploadError { try expect(e == .server("Too big")) }
+}
+check("template: escapes, regex groups, headers, plain response") {
+    var ctx = TemplateContext()
+    ctx.response = #"<a href="https://h.io/x">x</a>"#
+    ctx.responseHeaders = ["location": "https://loc.io/1"]
+    try expect(UploaderTemplate.expand(#"{regex:href="(.+)"|1}"#, context: ctx) == "https://h.io/x")
+    try expect(UploaderTemplate.expand(#"{regex:href="(?<url>[^"]+)"|url}"#, context: ctx) == "https://h.io/x")
+    try expect(UploaderTemplate.expand("{header:Location}", context: ctx) == "https://loc.io/1")
+    try expect(UploaderTemplate.expand(#"a\{b\}c"#, context: ctx) == "a{b}c")
+    try expect(UploaderTemplate.jsonValue(#"{"data":{"link":"L","n":3}}"#, path: "data.n") == "3")
+    try expect(UploaderTemplate.xmlValue("<files><file><url>U</url></file></files>", xpath: "/files/file[1]/url") == "U")
+    let u = CustomUploader.presets[0]
+    let r = try u.parse(response: Data("https://files.catbox.moe/abc.png\n".utf8), status: 200, headers: [:], responseURL: nil, fileName: "a")
+    try expect(r.url == "https://files.catbox.moe/abc.png")
+}
+
 // MARK: Model
 
 check("annotation rotation keeps geometry consistent") {

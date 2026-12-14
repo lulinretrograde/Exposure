@@ -11,8 +11,8 @@ public struct RGBAColor: Codable, Hashable, Sendable {
 
     /// The eight default annotation colours.
     public static let palette: [RGBAColor] = [
-        RGBAColor(0.94, 0.20, 0.20), RGBAColor(1.00, 0.55, 0.10), RGBAColor(1.00, 0.84, 0.10), RGBAColor(0.20, 0.75, 0.35),
-        RGBAColor(0.15, 0.50, 0.98), RGBAColor(0.62, 0.30, 0.92), RGBAColor(0.10, 0.10, 0.10), RGBAColor(1, 1, 1),
+        RGBAColor(0.92, 0.22, 0.20), RGBAColor(0.98, 0.58, 0.12), RGBAColor(0.99, 0.80, 0.18), RGBAColor(0.25, 0.70, 0.33),
+        RGBAColor(0.13, 0.47, 0.90), RGBAColor(0.55, 0.55, 0.57), RGBAColor(0.08, 0.08, 0.08), RGBAColor(1, 1, 1),
     ]
 }
 
@@ -207,6 +207,7 @@ public struct Annotation: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// Plain background behind the shot: solid colour, padding, rounded corners and a soft shadow.
 public struct Backdrop: Codable, Equatable, Sendable {
     public enum Aspect: String, Codable, CaseIterable, Sendable {
         case free, wide = "16:9", classic = "4:3", square = "1:1"
@@ -214,27 +215,26 @@ public struct Backdrop: Codable, Equatable, Sendable {
             switch self { case .free: nil; case .wide: 16.0 / 9; case .classic: 4.0 / 3; case .square: 1 }
         }
     }
-    public var colors: [RGBAColor]
-    public var angle: Double = 135
-    public var padding: Double = 64
-    public var cornerRadius: Double = 12
-    public var shadowRadius: Double = 30
-    public var shadowOpacity: Double = 0.35
-    public var shadowOffsetY: Double = 12
+    public var color: RGBAColor
+    public var padding: Double = 48
+    public var cornerRadius: Double = 10
+    public var shadowRadius: Double = 24
+    public var shadowOpacity: Double = 0.3
+    public var shadowOffsetY: Double = 8
     public var aspect: Aspect = .free
 
-    public init(colors: [RGBAColor]) { self.colors = colors }
+    public init(color: RGBAColor) { self.color = color }
 
     public static let presets: [Backdrop] = [
-        Backdrop(colors: [RGBAColor(0.99, 0.55, 0.42), RGBAColor(0.55, 0.32, 0.93)]),
-        Backdrop(colors: [RGBAColor(0.16, 0.73, 0.94), RGBAColor(0.25, 0.32, 0.86)]),
-        Backdrop(colors: [RGBAColor(0.43, 0.87, 0.56), RGBAColor(0.08, 0.55, 0.62)]),
-        Backdrop(colors: [RGBAColor(0.98, 0.83, 0.45), RGBAColor(0.96, 0.45, 0.45)]),
-        Backdrop(colors: [RGBAColor(0.22, 0.24, 0.29), RGBAColor(0.07, 0.08, 0.10)]),
-        Backdrop(colors: [RGBAColor(0.95, 0.95, 0.97), RGBAColor(0.84, 0.86, 0.90)]),
+        Backdrop(color: RGBAColor(0.93, 0.93, 0.94)),
+        Backdrop(color: RGBAColor(1, 1, 1)),
+        Backdrop(color: RGBAColor(0.16, 0.17, 0.18)),
+        Backdrop(color: RGBAColor(0.85, 0.89, 0.84)),
+        Backdrop(color: RGBAColor(0.95, 0.90, 0.82)),
+        Backdrop(color: RGBAColor(0.83, 0.88, 0.93)),
     ]
 
-    /// Outer canvas size for an image of `size` (padding on all sides, then widened to the aspect ratio).
+    /// Outer canvas size for an image of `size`: padding on all sides, then widened to the aspect ratio.
     public func canvasSize(for size: CGSize) -> CGSize {
         var w = size.width + 2 * padding, h = size.height + 2 * padding
         if let r = aspect.ratio {
