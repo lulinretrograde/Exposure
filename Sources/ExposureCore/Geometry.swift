@@ -26,7 +26,7 @@ public enum Geometry {
         CGPoint(x: 2 * mid.x - (a.x + b.x) / 2, y: 2 * mid.y - (a.y + b.y) / 2)
     }
 
-    /// Ramer–Douglas–Peucker simplification.
+    /// Ramer-Douglas-Peucker simplification.
     public static func simplify(_ pts: [CGPoint], epsilon: CGFloat) -> [CGPoint] {
         guard pts.count > 2 else { return pts }
         var maxD: CGFloat = 0, idx = 0
