@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Check runner for the core. Run from the repo root: dotnet run (project windows/pruefungen) [filter]. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>ExposureSelfTest</AssemblyName>
+    <RootNamespace>Exposure.SelfTest</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\kern\kern.csproj" />
+  </ItemGroup>
+
+</Project>
