@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- The Windows 10 SDK target pulls in the WinRT projections used for OCR and the share sheet. -->
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Exposure</AssemblyName>
+    <RootNamespace>Exposure</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>ressourcen\exposure.ico</ApplicationIcon>
+    <StartupObject>Exposure.Program</StartupObject>
+    <Version>0.1.0</Version>
+    <Product>Exposure</Product>
+    <Description>Screenshot tool for the notification area</Description>
+    <!-- WPF0001: the Fluent theme (ThemeMode) is marked experimental. CS0618: SkiaSharp 4 flags the mutable SKPath API, which still works. -->
+    <NoWarn>$(NoWarn);WPF0001;CS0618</NoWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\kern\kern.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="ressourcen\exposure.ico" />
+  </ItemGroup>
+
+</Project>
