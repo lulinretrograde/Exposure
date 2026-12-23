@@ -5,34 +5,40 @@ public struct GrayFrame: Sendable {
     public let width: Int
     public let height: Int
     public let values: [Float]       // width * height
-    let signatures: [[Float]]        // per-row horizontal profile (16 bins)
+    static let bins = 16
+    let signatures: [Float]          // per-row horizontal profile, `bins` values per row
 
     public init(_ buf: PixelBuffer, downsample: Int = 4) {
         let w = max(1, buf.width / downsample)
         width = w
         height = buf.height
-        var v = [Float](repeating: 0, count: w * buf.height)
-        for y in 0..<buf.height {
-            for gx in 0..<w {
-                var s: Float = 0
-                for k in 0..<downsample {
-                    let x = min(buf.width - 1, gx * downsample + k)
-                    let i = (y * buf.width + x) * 4
-                    s += 0.299 * Float(buf.data[i]) + 0.587 * Float(buf.data[i + 1]) + 0.114 * Float(buf.data[i + 2])
+        let bins = Self.bins, srcW = buf.width, rows = buf.height
+        var v = [Float](repeating: 0, count: w * rows)
+        var sig = [Float](repeating: 0, count: bins * rows)
+        buf.data.withUnsafeBufferPointer { px in
+            v.withUnsafeMutableBufferPointer { v in
+                sig.withUnsafeMutableBufferPointer { sig in
+                    for y in 0..<rows {
+                        for gx in 0..<w {
+                            var s: Float = 0
+                            for k in 0..<downsample {
+                                let i = (y * srcW + min(srcW - 1, gx * downsample + k)) * 4
+                                s += 0.299 * Float(px[i]) + 0.587 * Float(px[i + 1]) + 0.114 * Float(px[i + 2])
+                            }
+                            v[y * w + gx] = s / Float(downsample)
+                        }
+                        for b in 0..<bins {
+                            let a = b * w / bins, e = min(max(a + 1, (b + 1) * w / bins), w)
+                            var s: Float = 0
+                            for x in a..<e { s += v[y * w + x] }
+                            sig[y * bins + b] = s / Float(max(1, e - a))
+                        }
+                    }
                 }
-                v[y * w + gx] = s / Float(downsample)
             }
         }
         values = v
-        let bins = 16
-        signatures = (0..<buf.height).map { y in
-            (0..<bins).map { b in
-                let a = b * w / bins, e = max(a + 1, (b + 1) * w / bins)
-                var s: Float = 0
-                for x in a..<min(e, w) { s += v[y * w + x] }
-                return s / Float(max(1, min(e, w) - a))
-            }
-        }
+        signatures = sig
     }
 
     @inline(__always) func rowDiff(_ y: Int, _ other: GrayFrame, _ oy: Int) -> Float {
@@ -44,9 +50,9 @@ public struct GrayFrame: Sendable {
 
     @inline(__always) func sigDiff(_ y: Int, _ other: GrayFrame, _ oy: Int) -> Float {
         var s: Float = 0
-        let p = signatures[y], q = other.signatures[oy]
-        for i in 0..<p.count { s += abs(p[i] - q[i]) }
-        return s / Float(p.count)
+        let a = y * Self.bins, b = oy * Self.bins
+        for i in 0..<Self.bins { s += abs(signatures[a + i] - other.signatures[b + i]) }
+        return s / Float(Self.bins)
     }
 
     /// Horizontal detail in row `y` (rows without detail match anything and carry no evidence).
