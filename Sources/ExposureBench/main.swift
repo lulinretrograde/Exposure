@@ -57,7 +57,7 @@ measure("contrast pair, whole screen") { sink += Int(ImageAnalysis.contrastPair(
 do {
     var work = frame
     measure("pixelate 1600 x 900") { Redaction.pixelate(&work, IntRect(x: 400, y: 400, width: 1600, height: 900), block: 12); sink += Int(work.data[0]) }
-    measure("erase, small") { Redaction.erase(&work, IntRect(x: 2400, y: 1500, width: 24, height: 16)); sink += Int(work.data[0]) }
+    measure("erase 400 x 200") { Redaction.erase(&work, IntRect(x: 2400, y: 1500, width: 400, height: 200)); sink += Int(work.data[0]) }
 }
 do {
     let a = screen(width: 2400, height: 1600), b = screen(width: 2400, height: 1600, scrolledBy: 640)
