@@ -59,6 +59,12 @@ public struct PixelBuffer: Sendable {
         if fill != RGB8(255, 255, 255) { fillRect(IntRect(x: 0, y: 0, width: width, height: height), with: fill) }
     }
 
+    private init(width: Int, height: Int, data: [UInt8]) {
+        self.width = width
+        self.height = height
+        self.data = data
+    }
+
     /// Draws `image` into an RGBA8 buffer in `colorSpace` (defaults to the image's own RGB space, so the
     /// pipette reports the captured values, e.g. Display P3, rather than converted ones).
     public init?(cgImage: CGImage, colorSpace: CGColorSpace? = nil) {
@@ -106,34 +112,43 @@ public struct PixelBuffer: Sendable {
     public mutating func fillRect(_ rect: IntRect, with c: RGB8) {
         let r = rect.clamped(width: width, height: height)
         guard !r.isEmpty else { return }
-        for y in r.minY..<r.maxY { for x in r.minX..<r.maxX { setPixel(x, y, c) } }
+        let w = width
+        data.withUnsafeMutableBufferPointer { px in
+            for y in r.minY..<r.maxY {
+                var i = (y * w + r.minX) * 4
+                for _ in 0..<r.width {
+                    px[i] = c.r; px[i + 1] = c.g; px[i + 2] = c.b; px[i + 3] = 255
+                    i += 4
+                }
+            }
+        }
     }
 
     /// Copies rows `[from, to)` into a new buffer.
     public func rows(_ from: Int, _ to: Int) -> PixelBuffer {
         let a = max(0, from), b = min(height, to)
-        var out = PixelBuffer(width: width, height: max(0, b - a))
-        guard b > a else { return out }
-        out.data = Array(data[(a * width * 4)..<(b * width * 4)])
-        return out
+        guard b > a else { return PixelBuffer(width: width, height: 0, data: []) }
+        return PixelBuffer(width: width, height: b - a, data: Array(data[(a * width * 4)..<(b * width * 4)]))
     }
 
     public func cropped(_ rect: IntRect) -> PixelBuffer {
         let r = rect.clamped(width: width, height: height)
-        var out = PixelBuffer(width: r.width, height: r.height)
-        for y in 0..<r.height {
-            let src = ((r.minY + y) * width + r.minX) * 4
-            let dst = y * r.width * 4
-            out.data.replaceSubrange(dst..<(dst + r.width * 4), with: data[src..<(src + r.width * 4)])
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(r.width * r.height * 4)
+        for y in r.minY..<r.maxY {
+            let src = (y * width + r.minX) * 4
+            bytes.append(contentsOf: data[src..<(src + r.width * 4)])
         }
-        return out
+        return PixelBuffer(width: r.width, height: r.height, data: bytes)
     }
 
     /// Stacks buffers of equal width vertically.
     public static func vstack(_ parts: [PixelBuffer]) -> PixelBuffer? {
         guard let w = parts.first?.width, parts.allSatisfy({ $0.width == w }) else { return nil }
-        var out = PixelBuffer(width: w, height: parts.reduce(0) { $0 + $1.height })
-        out.data = parts.flatMap(\.data)
-        return out
+        let height = parts.reduce(0) { $0 + $1.height }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(w * height * 4)
+        for p in parts { bytes.append(contentsOf: p.data) }
+        return PixelBuffer(width: w, height: height, data: bytes)
     }
 }
