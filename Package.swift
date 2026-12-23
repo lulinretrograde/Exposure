@@ -14,5 +14,6 @@ let package = Package(
         .executableTarget(name: "Exposure", dependencies: ["ExposureCore"]),
         // `swift test` does not work with Command Line Tools only, so core checks run as an executable.
         .executableTarget(name: "ExposureSelfTest", dependencies: ["ExposureCore"]),
+        .executableTarget(name: "ExposureBench", dependencies: ["ExposureCore"]),
     ]
 )
