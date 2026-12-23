@@ -7,6 +7,8 @@ import Foundation
 
 var failures = 0
 var ran = 0
+/// Recorded from the plain implementation before the unsafe-buffer versions replaced it.
+let golden = "RGB8(r: 204, g: 217, b: 206); IntRect(x: 0, y: 0, width: 1, height: 1); IntRect(x: 0, y: 0, width: 66, height: 42); IntRect(x: 0, y: 0, width: 264, height: 168); IntRect(x: 308, y: 210, width: 9, height: 1); f18c646fdbe28261; 666a408d5a97e367; 4dfe3802635b1457; cabf8a05181f9806; 1 0 0 1043834507 false; 37 0 0 1043151884 false; 90 0 0 1041431084 false"
 let filter = CommandLine.arguments.dropFirst().first
 
 func check(_ name: String, _ body: () throws -> Void) {
@@ -308,6 +310,50 @@ check("template: escapes, regex groups, headers, plain response") {
     let u = CustomUploader.presets[0]
     let r = try u.parse(response: Data("https://files.catbox.moe/abc.png\n".utf8), status: 200, headers: [:], responseURL: nil, fileName: "a")
     try expect(r.url == "https://files.catbox.moe/abc.png")
+}
+
+// MARK: Results that must survive speed work
+
+/// Text-like rows with some noise, so every algorithm has real edges to deal with.
+func textured(width: Int, height: Int, from top: Int = 0) -> PixelBuffer {
+    var b = PixelBuffer(width: width, height: height, fill: RGB8(240, 242, 245))
+    for y in 0..<height {
+        let row = y + top
+        var rng = SeededRandom(seed: UInt64(row))
+        for x in 0..<width where (row / 7 + x / 11) % 3 == 0 {
+            let v = rng.next()
+            b.setPixel(x, y, RGB8(UInt8(v & 0x7F), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0x3F)))
+        }
+    }
+    return b
+}
+
+/// FNV-1a over the pixels.
+func digest(_ b: PixelBuffer) -> UInt64 {
+    b.data.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+}
+
+check("golden: pixel results are unchanged") {
+    let b = textured(width: 317, height: 211)
+    var out: [String] = []
+    out.append("\(ImageAnalysis.averageColor(b, IntRect(x: 3, y: 5, width: 200, height: 150))!)")
+    for (x, y) in [(0, 0), (12, 30), (100, 100), (316, 210)] { out.append("\(ImageAnalysis.objectBounds(b, x: x, y: y, tolerance: 40)!)") }
+    var p = b
+    Redaction.pixelate(&p, IntRect(x: 20, y: 20, width: 131, height: 77), block: 9)
+    out.append(String(digest(p), radix: 16))
+    var e = b
+    Redaction.erase(&e, IntRect(x: 50, y: 60, width: 41, height: 23))
+    out.append(String(digest(e), radix: 16))
+    out.append(String(digest(PixelBuffer.vstack([b.rows(0, 40), b.rows(100, 170)])!), radix: 16))
+    out.append(String(digest(b.cropped(IntRect(x: 9, y: 4, width: 100, height: 90))), radix: 16))
+    for dy in [1, 37, 90] {
+        var next = textured(width: 317, height: 211, from: dy)
+        for x in stride(from: 0, to: 317, by: 3) { next.setPixel(x, (x * 7) % 211, RGB8(90, 90, 90)) }
+        let o = Stitcher.findOffset(prev: GrayFrame(b), next: GrayFrame(next), expected: dy == 37 ? 30 : nil)!
+        out.append("\(o.dy) \(o.staticTop) \(o.staticBottom) \(o.score.bitPattern) \(o.ambiguous)")
+    }
+    let got = out.joined(separator: "; ")
+    try expect(got == golden, got)
 }
 
 // MARK: Model
