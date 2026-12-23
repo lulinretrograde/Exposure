@@ -356,6 +356,39 @@ check("golden: pixel results are unchanged") {
     try expect(got == golden, got)
 }
 
+check("object pick matches a plain flood fill") {
+    /// The obvious pixel-by-pixel version, as the reference.
+    func reference(_ b: PixelBuffer, _ x: Int, _ y: Int, _ tol: Int) -> IntRect {
+        let seed = b.pixel(x, y)
+        var seen = Set([y * b.width + x]), stack = [(x, y)]
+        var (x0, x1, y0, y1) = (x, x, y, y)
+        while let (px, py) = stack.popLast() {
+            x0 = min(x0, px); x1 = max(x1, px); y0 = min(y0, py); y1 = max(y1, py)
+            for (nx, ny) in [(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)]
+            where b.contains(nx, ny) && b.pixel(nx, ny).matches(seed, tolerance: tol) && seen.insert(ny * b.width + nx).inserted { stack.append((nx, ny)) }
+        }
+        return IntRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)
+    }
+    var rng = SeededRandom(seed: 9)
+    for round in 0..<60 {
+        var b = PixelBuffer(width: 23, height: 17)
+        for y in 0..<17 { for x in 0..<23 where rng.next() % 100 < 38 { b.setPixel(x, y, RGB8(0, 0, 0)) } }
+        let x = Int(rng.next() % 23), y = Int(rng.next() % 17)
+        let got = ImageAnalysis.objectBounds(b, x: x, y: y)!, want = reference(b, x, y, 6)
+        try expect(got == want, "round \(round): \(got) instead of \(want)")
+    }
+}
+check("erase on a textured area finishes") {
+    // Used to take exponential time: a selection this size never came back.
+    var b = textured(width: 400, height: 300)
+    let r = IntRect(x: 60, y: 50, width: 240, height: 180)
+    let start = Date()
+    Redaction.erase(&b, r)
+    try expect(Date().timeIntervalSince(start) < 20, "too slow")
+    try expect(b.pixel(5, 5) == textured(width: 400, height: 300).pixel(5, 5), "changed pixels outside the selection")
+    try expect(b.pixel(180, 140) != textured(width: 400, height: 300).pixel(180, 140), "content survived")
+}
+
 // MARK: Model
 
 check("annotation rotation keeps geometry consistent") {

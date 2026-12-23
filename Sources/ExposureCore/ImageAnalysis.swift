@@ -115,23 +115,35 @@ public enum ImageAnalysis {
     // MARK: Object pick (Cmd+click)
 
     /// Flood-fills from `(x, y)` across similar colours and returns the bounding box of the region.
-    public static func objectBounds(_ buf: PixelBuffer, x: Int, y: Int, tolerance: Int = defaultTolerance,
-                                    maxPixels: Int = 25_000_000) -> IntRect? {
+    /// Works on horizontal runs: a pixel-by-pixel stack needs hundreds of megabytes on a 5K screen.
+    public static func objectBounds(_ buf: PixelBuffer, x: Int, y: Int, tolerance: Int = defaultTolerance) -> IntRect? {
         guard buf.contains(x, y) else { return nil }
         let seed = buf.pixel(x, y)
-        var visited = [Bool](repeating: false, count: buf.width * buf.height)
-        var stack = [(x, y)]
-        visited[y * buf.width + x] = true
-        var minX = x, maxX = x, minY = y, maxY = y, count = 0
-        while let (px, py) = stack.popLast() {
-            count += 1
-            if count > maxPixels { break }
-            minX = min(minX, px); maxX = max(maxX, px); minY = min(minY, py); maxY = max(maxY, py)
-            for (nx, ny) in [(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)] where buf.contains(nx, ny) {
-                let i = ny * buf.width + nx
-                if !visited[i], buf.pixel(nx, ny).matches(seed, tolerance: tolerance) {
-                    visited[i] = true
-                    stack.append((nx, ny))
+        let w = buf.width, h = buf.height
+        var minX = x, maxX = x, minY = y, maxY = y
+        var visited = [Bool](repeating: false, count: w * h)
+        buf.data.withUnsafeBufferPointer { px in
+            visited.withUnsafeMutableBufferPointer { seen in
+                func open(_ i: Int) -> Bool {
+                    !seen[i] && RGB8(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]).matches(seed, tolerance: tolerance)
+                }
+                var stack = [(x, y)]
+                while let (sx, sy) = stack.popLast() {
+                    let row = sy * w
+                    guard open(row + sx) else { continue }
+                    var a = sx, b = sx
+                    while a > 0, open(row + a - 1) { a -= 1 }
+                    while b < w - 1, open(row + b + 1) { b += 1 }
+                    for i in a...b { seen[row + i] = true }
+                    minX = min(minX, a); maxX = max(maxX, b); minY = min(minY, sy); maxY = max(maxY, sy)
+                    for ny in [sy - 1, sy + 1] where ny >= 0 && ny < h {
+                        var inRun = false
+                        for i in a...b {
+                            let o = open(ny * w + i)
+                            if o, !inRun { stack.append((i, ny)) }
+                            inRun = o
+                        }
+                    }
                 }
             }
         }
@@ -186,17 +198,23 @@ public enum ImageAnalysis {
         return best
     }
 
+    /// Shared, because pixelating averages thousands of small cells.
+    private static let linearLUT: [Double] = (0..<256).map { ColorMath.srgbToLinear(Double($0) / 255) }
+
     /// Average colour of `rect`, averaged in linear light.
     public static func averageColor(_ buf: PixelBuffer, _ rect: IntRect) -> RGB8? {
         let r = rect.clamped(width: buf.width, height: buf.height)
         guard !r.isEmpty else { return nil }
-        var lut = [Double](repeating: 0, count: 256)
-        for i in 0..<256 { lut[i] = ColorMath.srgbToLinear(Double(i) / 255) }
         var sr = 0.0, sg = 0.0, sb = 0.0
-        for y in r.minY..<r.maxY {
-            for x in r.minX..<r.maxX {
-                let c = buf.pixel(x, y)
-                sr += lut[Int(c.r)]; sg += lut[Int(c.g)]; sb += lut[Int(c.b)]
+        buf.data.withUnsafeBufferPointer { px in
+            linearLUT.withUnsafeBufferPointer { lut in
+                for y in r.minY..<r.maxY {
+                    var i = (y * buf.width + r.minX) * 4
+                    for _ in 0..<r.width {
+                        sr += lut[Int(px[i])]; sg += lut[Int(px[i + 1])]; sb += lut[Int(px[i + 2])]
+                        i += 4
+                    }
+                }
             }
         }
         let n = Double(r.width * r.height)
