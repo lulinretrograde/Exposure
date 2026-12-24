@@ -1,5 +1,6 @@
 import AppKit
 import ExposureCore
+import UniformTypeIdentifiers
 
 enum EscAction: String, CaseIterable, Identifiable {
     case copy, save, copyAndSave, close
@@ -39,8 +40,21 @@ enum DefaultZoom: String, CaseIterable, Identifiable {
 }
 
 enum SaveFormat: String, CaseIterable, Identifiable {
-    case png, jpeg
+    case png, jpeg, heic
     var id: String { rawValue }
+    var title: String { rawValue.uppercased() }
+    var type: UTType { switch self { case .png: .png; case .jpeg: .jpeg; case .heic: .heic } }
+    var fileExtension: String { self == .jpeg ? "jpg" : rawValue }
+    var mimeType: String { "image/\(rawValue)" }
+
+    init?(fileExtension ext: String) {
+        switch ext.lowercased() {
+        case "png": self = .png
+        case "jpg", "jpeg": self = .jpeg
+        case "heic": self = .heic
+        default: return nil
+        }
+    }
 }
 
 /// UserDefaults-backed preferences. SwiftUI settings bind to the same keys with @AppStorage,
@@ -80,6 +94,7 @@ enum Prefs {
         static let s3 = "upload.s3"
         static let uploads = "upload.list"
         static let counter = "save.counter"
+        static let historyLimit = "history.limit"
     }
 
     static let d = UserDefaults.standard
@@ -114,6 +129,7 @@ enum Prefs {
             Key.showPoints: false,
             Key.rulerSensitivity: 8,
             Key.counter: 1,
+            Key.historyLimit: 100,
         ])
     }
 
@@ -136,6 +152,7 @@ enum Prefs {
     static var urlAPI: Bool { d.bool(forKey: Key.urlAPI) }
     static var escAction: EscAction { EscAction(rawValue: d.string(forKey: Key.escAction) ?? "") ?? .copy }
     static var hideMenuIcon: Bool { d.bool(forKey: Key.hideMenuIcon) }
+    static var historyLimit: Int { d.integer(forKey: Key.historyLimit) }
     static var ocrRemoveBreaks: Bool { d.bool(forKey: Key.ocrRemoveBreaks) }
 
     static var snapping: Bool {

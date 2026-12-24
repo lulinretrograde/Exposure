@@ -8,15 +8,20 @@ final class ShotSession {
         var document: ShotDocument
         var base: CGImage
         var overlays: [UUID: CGImage]
+        var baseID: UUID
     }
 
     var document: ShotDocument
     private(set) var base: CGImage
+    /// Changes with the base pixels. History uses it to skip encoding pixels it already has.
+    private(set) var baseID = UUID()
     var overlays: [UUID: CGImage] = [:]
     let colorSpace: CGColorSpace
     private var pixelCache: PixelBuffer?
     private var undoStack: [State] = []
     private var redoStack: [State] = []
+    /// Redo steps set aside by `checkpoint()`, given back when the gesture turns out to change nothing.
+    private var redoBeforeCheckpoint: [State] = []
     var onChange: (() -> Void)?
 
     init(image: CGImage, scale: CGFloat, colorSpace: CGColorSpace? = nil, mode: String = "area", app: String = "") {
@@ -33,11 +38,18 @@ final class ShotSession {
         document.sourceWindow = c.sourceWindow
     }
 
-    init(document: ShotDocument, base: CGImage, overlays: [UUID: CGImage]) {
+    init(document: ShotDocument, base: CGImage, overlays: [UUID: CGImage], colorSpace: CGColorSpace? = nil) {
         self.document = document
         self.base = base
         self.overlays = overlays
-        colorSpace = base.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        self.colorSpace = colorSpace ?? base.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+    }
+
+    /// An independent copy without undo steps, safe to render on another thread while editing goes on.
+    func snapshot() -> ShotSession {
+        let s = ShotSession(document: document, base: base, overlays: overlays, colorSpace: colorSpace)
+        s.baseID = baseID
+        return s
     }
 
     /// Pixels of the base image in the capture's colour space (lazy; invalidated by raster ops).
@@ -52,30 +64,51 @@ final class ShotSession {
 
     // MARK: Undo
 
-    var state: State { State(document: document, base: base, overlays: overlays) }
+    var state: State { State(document: document, base: base, overlays: overlays, baseID: baseID) }
 
     /// Records the current state, then applies `change`.
     func edit(_ change: (ShotSession) -> Void) {
         let before = state
         change(self)
         undoStack.append(before)
-        if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack.removeAll()
+        trimUndo()
         onChange?()
     }
 
     /// For drags: call `checkpoint()` at mouse-down, mutate freely, nothing else needed.
     func checkpoint() {
         undoStack.append(state)
+        redoBeforeCheckpoint = redoStack
         redoStack.removeAll()
+        trimUndo()
     }
+
+    static let maxUndoSteps = 200
+    static let maxUndoBytes = 1 << 30
+
+    /// Drawing steps share one base image and cost nothing; each crop or pixelate keeps a full copy (60 MB at 5K).
+    private func trimUndo() {
+        var seen: Set<UUID> = [baseID]
+        var bytes = 0, keep = 0
+        for s in undoStack.reversed() {
+            if seen.insert(s.baseID).inserted { bytes += s.base.bytesPerRow * s.base.height }
+            if keep >= Self.maxUndoSteps || (bytes > Self.maxUndoBytes && keep > 0) { break }
+            keep += 1
+        }
+        undoStack.removeFirst(undoStack.count - keep)
+    }
+
+    var undoCount: Int { undoStack.count }
 
     /// Drops the last checkpoint when a gesture changed nothing.
     func discardCheckpointIfUnchanged() {
         guard let last = undoStack.last else { return }
         if last.base === base, last.document.annotations == document.annotations, last.document.backdrop == document.backdrop {
             undoStack.removeLast()
+            redoStack = redoBeforeCheckpoint
         }
+        redoBeforeCheckpoint = []
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -97,6 +130,7 @@ final class ShotSession {
         let baseChanged = s.base !== base
         document = s.document
         base = s.base
+        baseID = s.baseID
         overlays = s.overlays
         if baseChanged { pixelCache = nil }
         onChange?()
@@ -106,6 +140,7 @@ final class ShotSession {
 
     func setBase(_ image: CGImage) {
         base = image
+        baseID = UUID()
         document.imageSize = CGSize(width: image.width, height: image.height)
         pixelCache = nil
     }
@@ -115,6 +150,7 @@ final class ShotSession {
         body(&p)
         if let img = p.makeImage(colorSpace: colorSpace) {
             base = img
+            baseID = UUID()
             pixelCache = p
         }
     }
@@ -149,12 +185,10 @@ final class ShotSession {
 
     /// Merges overlays and annotations into the base image (the content rect becomes the new image).
     func rasterize() {
-        let content = document.contentRect
         guard let img = Renderer.render(self, includeBackdrop: false) else { return }
         setBase(img)
         document.annotations.removeAll()
         overlays.removeAll()
-        _ = content
     }
 
     /// Adds `image` below the current picture as an overlay object (Add Capture).

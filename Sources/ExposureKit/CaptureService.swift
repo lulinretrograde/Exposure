@@ -1,6 +1,7 @@
 import AppKit
 import ExposureCore
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// A raw capture plus the metadata the editor needs (scale for px/pt, colour space for the pipette, origin for repeat).
 struct Capture {
@@ -145,6 +146,21 @@ enum ImageUtil {
 
     static func jpegData(_ image: CGImage, quality: Double = 0.9) -> Data? {
         NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+
+    static func heicData(_ image: CGImage, quality: Double = 0.9) -> Data? {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
+
+    static func encoded(_ image: CGImage, format: SaveFormat) -> Data? {
+        switch format {
+        case .png: pngData(image)
+        case .jpeg: jpegData(image)
+        case .heic: heicData(image)
+        }
     }
 
     /// New bitmap context in `space`, flipped so y grows downwards like image rows.
