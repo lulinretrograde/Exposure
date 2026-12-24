@@ -164,7 +164,7 @@ public struct CustomUploader: Codable, Equatable, Identifiable, Sendable {
         var ctx = context
         ctx.fileName = fileName
         ctx.response = String(data: body, encoding: .utf8) ?? ""
-        ctx.responseHeaders = Dictionary(uniqueKeysWithValues: headers.map { ($0.key.lowercased(), $0.value) })
+        ctx.responseHeaders = Dictionary(headers.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
         ctx.responseURL = responseURL
         if !(200..<300).contains(status) {
             let msg = errorMessage.map { UploaderTemplate.expand($0, context: ctx) } ?? ""
