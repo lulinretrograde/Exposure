@@ -10,10 +10,12 @@ let package = Package(
     targets: [
         // Pure logic: image analysis, color math, stitching, OCR layout, naming, S3 signing, document model.
         .target(name: "ExposureCore"),
-        // The AppKit menu-bar app.
-        .executableTarget(name: "Exposure", dependencies: ["ExposureCore"]),
+        // The whole AppKit app as a library, so other front ends and the self test can link it.
+        .target(name: "ExposureKit", dependencies: ["ExposureCore"]),
+        // The menu bar app: only starts ExposureKit.
+        .executableTarget(name: "Exposure", dependencies: ["ExposureKit"]),
         // `swift test` does not work with Command Line Tools only, so core checks run as an executable.
-        .executableTarget(name: "ExposureSelfTest", dependencies: ["ExposureCore"]),
+        .executableTarget(name: "ExposureSelfTest", dependencies: ["ExposureCore", "ExposureKit"]),
         .executableTarget(name: "ExposureBench", dependencies: ["ExposureCore"]),
     ]
 )

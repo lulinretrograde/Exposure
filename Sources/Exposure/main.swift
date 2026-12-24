@@ -1,8 +1,3 @@
-import AppKit
+import ExposureKit
 
-MainActor.assumeIsolated {
-    let app = NSApplication.shared
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    withExtendedLifetime(delegate) { app.run() }
-}
+ExposureApp.run()
