@@ -59,4 +59,11 @@ public enum FileNaming {
         s = s.components(separatedBy: illegal).joined(separator: "-").trimmingCharacters(in: .whitespaces)
         return s.isEmpty ? "Exposure" : s
     }
+
+    /// First free name in a folder: `name.png`, then `name 2.png`, `name 3.png`.
+    public static func available(_ name: String, extension ext: String, exists: (String) -> Bool) -> String {
+        var candidate = "\(name).\(ext)", n = 2
+        while exists(candidate) { candidate = "\(name) \(n).\(ext)"; n += 1 }
+        return candidate
+    }
 }
