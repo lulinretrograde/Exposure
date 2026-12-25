@@ -251,6 +251,16 @@ check("filename template") {
     let n = FileNaming.name(template: "{app}-{date}-{timecode}-{width}x{height}", context: ctx, calendar: cal)
     try expect(n == "Safari-Web-20220718-aaa-10x20", n)
 }
+check("file names step aside for existing files") {
+    let taken: Set = ["a.png", "a 2.png"]
+    try expect(FileNaming.available("a", extension: "png") { taken.contains($0) } == "a 3.png")
+    try expect(FileNaming.available("a", extension: "jpg") { taken.contains($0) } == "a.jpg")
+}
+check("sxcu: headers that differ only in case do not crash") {
+    let r = try CustomUploader(name: "x", requestURL: "https://example.com").parse(response: Data("https://a.b".utf8), status: 200,
+                                                                                  headers: ["X-A": "1", "x-a": "2"], responseURL: nil, fileName: "f")
+    try expect(r.url == "https://a.b")
+}
 check("URL commands parse") {
     try expect(URLCommand.parse(URL(string: "exposure://grab/fullscreen?then=save,pin")!) == .grab(.fullscreen, delay: nil, then: [.save, .pin]))
     try expect(URLCommand.parse(URL(string: "exposure://grab/delayed=10")!) == .grab(.delayed, delay: 10, then: []))
@@ -416,6 +426,8 @@ check("RDP simplification keeps corners") {
     let pts = (0...10).map { CGPoint(x: Double($0), y: 0) } + (1...10).map { CGPoint(x: 10, y: Double($0)) }
     try expect(Geometry.simplify(pts, epsilon: 0.5) == [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10)])
 }
+
+MainActor.assumeIsolated { KitChecks.run() }
 
 print(failures == 0 ? "\nAll \(ran) checks passed." : "\n\(failures) of \(ran) checks FAILED.")
 exit(failures == 0 ? 0 : 1)

@@ -1,0 +1,207 @@
+import AppKit
+import Network
+import ExposureCore
+@testable import ExposureKit
+
+/// Checks for the app library. They run on the main thread with throwaway folders and never touch real data.
+@MainActor
+enum KitChecks {
+    static func tempFolder() -> URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("ExposureSelfTest-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    static func session(_ w: Int = 60, _ h: Int = 40, _ c: RGB8 = RGB8(200, 30, 30)) -> ShotSession {
+        ShotSession(image: PixelBuffer(width: w, height: h, fill: c).makeImage()!, scale: 1)
+    }
+
+    /// Lets queued main-thread work run until `done` or five seconds have passed.
+    static func wait(_ done: () -> Bool) throws {
+        let end = Date().addingTimeInterval(5)
+        while !done() {
+            try expect(Date() < end, "timed out")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+    }
+
+    /// Runs async work to its end from this synchronous test.
+    static func wait<T>(_ work: @escaping @MainActor () async -> T?) throws -> T? {
+        var out: T?, finished = false
+        Task { @MainActor in out = await work(); finished = true }
+        try wait { finished }
+        return out
+    }
+
+    static func flush(_ h: HistoryStore) throws {
+        var idle = false
+        h.whenIdle { idle = true }
+        try wait { idle }
+    }
+
+    static func run() {
+        AppFolders.override = tempFolder()
+        defer { try? FileManager.default.removeItem(at: AppFolders.support) }
+        Prefs.registerDefaults()
+        check("history: a stored session loads before and after it is written") {
+            let root = tempFolder()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let h = HistoryStore(root: root), s = session()
+            h.store(s)
+            try expect(h.load(s.document.id)?.base === s.base, "not served from memory")
+            try flush(h)
+            let back = HistoryStore(root: root).load(s.document.id)
+            try expect(back?.base.width == 60 && back?.pixels.pixel(5, 5) == RGB8(200, 30, 30))
+            try expect(FileManager.default.fileExists(atPath: h.thumbnailURL(s.document.id).path), "no thumbnail")
+        }
+        check("history: redacted pixels replace the old ones on disk") {
+            let root = tempFolder()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let h = HistoryStore(root: root), s = session()
+            h.store(s)
+            h.update(s.document.id) { $0.text = "secret" }
+            s.edit { $0.applyPixels { $0.fillRect(IntRect(x: 0, y: 0, width: 60, height: 40), with: RGB8(1, 2, 3)) } }
+            h.store(s)
+            try expect(h.entry(s.document.id)?.text == nil, "recognised text survived")
+            try flush(h)
+            try expect(HistoryStore(root: root).load(s.document.id)?.pixels.pixel(5, 5) == RGB8(1, 2, 3))
+        }
+        check("history: a damaged index is kept and rebuilt") {
+            let root = tempFolder()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let h = HistoryStore(root: root)
+            let made = (0..<3).map { _ in session() }
+            made.forEach(h.store)
+            try flush(h)
+            try Data("{ broken".utf8).write(to: root.appendingPathComponent("index.json"))
+            let again = HistoryStore(root: root)
+            try expect(Set(again.entries.map(\.id)) == Set(made.map(\.document.id)), "\(again.entries.count) entries")
+            let kept = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("index-unreadable") }
+            try expect(kept.count == 1, "damaged file is gone")
+        }
+        check("history: removing beats a write that is still queued") {
+            let root = tempFolder()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let h = HistoryStore(root: root), s = session()
+            h.store(s)
+            h.remove(s.document.id)
+            try flush(h)
+            try expect(h.load(s.document.id) == nil && !FileManager.default.fileExists(atPath: h.folder(s.document.id).path))
+            h.store(s)
+            try flush(h)
+            try expect(HistoryStore(root: root).load(s.document.id) != nil, "storing again lost the pixels")
+        }
+        check("saving: formats, collisions and one counter number per file") {
+            let dir = tempFolder(), d = UserDefaults.standard
+            defer {
+                try? FileManager.default.removeItem(at: dir)
+                for k in [Prefs.Key.fileTemplate, Prefs.Key.saveFormat, Prefs.Key.counter] { d.removeObject(forKey: k) }
+            }
+            d.set("shot", forKey: Prefs.Key.fileTemplate)
+            var names: [String] = []
+            for f in [SaveFormat.png, .png, .jpeg, .heic] {
+                d.set(f.rawValue, forKey: Prefs.Key.saveFormat)
+                names.append(try wait { await Output.save(session(), to: dir)?.lastPathComponent } ?? "nothing")
+            }
+            try expect(names == ["shot.png", "shot 2.png", "shot.jpg", "shot.heic"], "\(names)")
+            for n in names { try expect(NSImage(contentsOf: dir.appendingPathComponent(n))?.size.width == 60, "\(n) is not readable") }
+            d.set("{counter}", forKey: Prefs.Key.fileTemplate)
+            d.set("png", forKey: Prefs.Key.saveFormat)
+            d.set(7, forKey: Prefs.Key.counter)
+            try Data().write(to: dir.appendingPathComponent("7.png"))
+            _ = try wait { await Output.save(session(), to: dir) }
+            try expect(d.integer(forKey: Prefs.Key.counter) == 8, "used \(d.integer(forKey: Prefs.Key.counter) - 7) numbers")
+        }
+        check("uploads: a prompt while building the request does not lock up") {
+            let server = try LocalServer { _ in (200, "{\"link\":\"https://example.com/a.png\"}") }
+            defer { server.stop() }
+            let svc = UploadService.shared
+            var u = CustomUploader(name: "Local", requestURL: "http://127.0.0.1:\(server.port)/up", fileFormName: "file")
+            u.arguments = ["title": "{inputbox:Title|none}"]
+            u.url = "{json:link}"
+            svc.uploaders = [u]
+            svc.destination = .custom(u.id)
+            defer { svc.destination = nil }
+            UploadService.ask = { _, _ in "typed" }
+            var last = 0.0
+            let rec = try wait { try? await svc.upload(Data(count: 300_000), fileName: "a.png", mimeType: "image/png") { last = $0 } }
+            try expect(rec?.url == "https://example.com/a.png", "\(String(describing: rec))")
+            try wait { last == 1 }
+            try expect(server.lastRequest.contains("typed"), "the answer was not sent")
+        }
+        check("uploads: a refused S3 delete keeps the record") {
+            var status = 403
+            let server = try LocalServer { _ in (status, "") }
+            defer { server.stop(); Prefs.d.removeObject(forKey: Prefs.Key.s3) }
+            var c = S3Config()
+            c.accessKey = "a"; c.bucket = "b"
+            Prefs.s3 = c
+            let svc = UploadService.shared
+            let r = UploadRecord(fileName: "a.png", url: "x", deletionURL: "http://127.0.0.1:\(server.port)/b/a.png", destination: svc.name(of: .s3))
+            svc.add(r)
+            _ = try wait { await svc.delete(r) as Void? }
+            try expect(svc.records.contains(r), "record lost although the file is still there")
+            status = 204
+            _ = try wait { await svc.delete(r) as Void? }
+            try expect(!svc.records.contains(r), "record kept")
+        }
+        check("undo: raster steps are capped by memory, drawing steps by count") {
+            let s = session()
+            for i in 0..<300 { s.edit { $0.document.sourceWindow = "\(i)" } }
+            try expect(s.undoCount == ShotSession.maxUndoSteps, "\(s.undoCount)")
+            for _ in 0..<50 { s.checkpoint(); s.document.sourceWindow += "x" }
+            try expect(s.undoCount == ShotSession.maxUndoSteps, "drags are not capped")
+            let big = session(6000, 6000)
+            for _ in 0..<12 { big.edit { $0.applyPixels { $0.setPixel(0, 0, RGB8(0, 0, 0)) } } }
+            try expect(big.undoCount < 9 && big.undoCount > 3, "\(big.undoCount) copies kept")
+        }
+        check("undo: a click that changes nothing keeps redo") {
+            let s = session()
+            s.edit { $0.document.sourceWindow = "a" }
+            s.undo()
+            s.checkpoint()
+            s.discardCheckpointIfUnchanged()
+            try expect(s.canRedo && !s.canUndo)
+        }
+    }
+}
+
+/// Just enough HTTP on 127.0.0.1 to answer one upload at a time.
+final class LocalServer {
+    private let listener: NWListener
+    private(set) var lastRequest = ""
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    init(_ answer: @escaping (String) -> (Int, String)) throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: params)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.newConnectionHandler = { [weak self] c in
+            c.start(queue: .global())
+            self?.read(c, Data(), answer)
+        }
+        listener.start(queue: .global())
+        guard ready.wait(timeout: .now() + 5) == .success else { throw Failure(description: "server did not start") }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func read(_ c: NWConnection, _ sofar: Data, _ answer: @escaping (String) -> (Int, String)) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] d, _, end, error in
+            let data = sofar + (d ?? Data()), text = String(decoding: data, as: UTF8.self)
+            let head = text.components(separatedBy: "\r\n\r\n")[0]
+            let length = head.lowercased().components(separatedBy: "content-length: ").dropFirst().first.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+            let headBytes = data.range(of: Data("\r\n\r\n".utf8))?.upperBound
+            guard let headBytes, data.count - headBytes >= length else {
+                if !end, error == nil { self?.read(c, data, answer) }
+                return
+            }
+            let (status, body) = answer(text)
+            let reply = "HTTP/1.1 \(status) X\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            DispatchQueue.main.async { self?.lastRequest = text }
+            c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+}
