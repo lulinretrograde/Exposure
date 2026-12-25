@@ -36,6 +36,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    /// A copy, save or history write that is still running finishes before the app goes away.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        EditorWindowController.shared.storeIfVisible()
+        func finishWhenDone() {
+            HistoryStore.shared.whenIdle {
+                if Output.isBusy { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: finishWhenDone) } else {
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                }
+            }
+        }
+        finishWhenDone()
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func application(_ application: NSApplication, open urls: [URL]) {

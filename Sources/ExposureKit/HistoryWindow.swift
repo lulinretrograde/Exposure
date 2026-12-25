@@ -81,7 +81,7 @@ private struct HistoryView: View {
     private func menu(for e: HistoryEntry) -> some View {
         Button("Open in Editor") { open(e) }
         Button("Copy Image") {
-            if let s = history.load(e.id), let i = Renderer.export(s) { Output.copyImage(i) }
+            if let s = history.load(e.id) { Output.copyWithToast(s) }
         }
         if let u = e.uploadURL {
             Button("Copy Link") { Output.copyString(u) }

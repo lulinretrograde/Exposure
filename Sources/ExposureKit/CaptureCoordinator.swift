@@ -24,9 +24,8 @@ final class CaptureCoordinator {
         case .loadClipboard: loadClipboard()
         case .loadFile: loadFile()
         case .copyLast:
-            if let s = last ?? HistoryStore.shared.entries.first.flatMap({ HistoryStore.shared.load($0.id) }), let i = Renderer.export(s) {
-                Output.copyImage(i)
-                Toast.show("Last capture copied", detail: nil)
+            if let s = last ?? HistoryStore.shared.entries.first.flatMap({ HistoryStore.shared.load($0.id) }) {
+                Output.copyWithToast(s, message: "Last capture copied")
             }
         }
     }
@@ -120,21 +119,27 @@ final class CaptureCoordinator {
             if Prefs.afterEditor { actions.append(.edit) }
             if actions.isEmpty { actions = [.edit] }
         }
-        var messages: [String] = []
+        // Asked before anything opens, so the panel is not hidden behind the editor.
+        let folder = actions.contains(.save) ? Output.chooseFolderIfNeeded() : nil
+        let copies = actions.contains(.copy)
+        if copies || folder != nil {
+            Task {
+                var messages: [String] = []
+                if copies, await Output.copy(s) { messages.append("Copied") }
+                if let folder, let u = await Output.save(s, to: folder) { messages.append("Saved as \(u.lastPathComponent)") }
+                if !messages.isEmpty, !actions.contains(.edit), !actions.contains(.upload) {
+                    Toast.show(messages.joined(separator: ". "), detail: nil)
+                }
+            }
+        }
         for a in actions {
             switch a {
-            case .copy:
-                if let i = Renderer.export(s) { Output.copyImage(i); messages.append("Copied") }
-            case .save:
-                if let u = Output.save(s) { messages.append("Saved as \(u.lastPathComponent)") }
+            case .copy, .save: break
             case .upload: Output.upload(s)
             case .pin: PinWindow.show(s)
             case .thumbnail: ThumbnailPanel.show(s)
             case .edit: EditorWindowController.shared.open(s)
             }
-        }
-        if !messages.isEmpty, !actions.contains(.edit), !actions.contains(.upload) {
-            Toast.show(messages.joined(separator: ". "), detail: nil)
         }
     }
 

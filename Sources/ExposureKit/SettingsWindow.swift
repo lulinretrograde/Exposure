@@ -136,7 +136,7 @@ private struct SavingSettings: View {
     var preview: String {
         var c = FileNaming.Context()
         c.app = "Safari"; c.window = "Start Page"; c.width = 2880; c.height = 1800; c.counter = 1
-        return FileNaming.name(template: template, context: c) + (format == "jpeg" ? ".jpg" : ".png")
+        return FileNaming.name(template: template, context: c) + "." + (SaveFormat(rawValue: format) ?? .png).fileExtension
     }
 
     var body: some View {
@@ -155,8 +155,7 @@ private struct SavingSettings: View {
                     }
                 }
                 Picker("Format", selection: $format) {
-                    Text("PNG").tag(SaveFormat.png.rawValue)
-                    Text("JPEG").tag(SaveFormat.jpeg.rawValue)
+                    ForEach(SaveFormat.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 Toggle("Save Retina captures at 1x", isOn: $downscale)
             }

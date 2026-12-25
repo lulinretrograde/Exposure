@@ -295,6 +295,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
         AppDelegate.shared?.updateActivationPolicy(editorVisible: false)
     }
 
+    func storeIfVisible() { if window?.isVisible == true, let s = session { HistoryStore.shared.store(s) } }
+
     func windowWillClose(_ notification: Notification) {
         if let s = session { HistoryStore.shared.store(s) }
         AppDelegate.shared?.updateActivationPolicy(editorVisible: false)
@@ -376,8 +378,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
             case .copy: copyImage(nil)
             case .save: save(nil)
             case .copyAndSave:
-                if let i = Renderer.export(s) { Output.copyImage(i) }
-                save(nil)
+                guard let folder = Output.chooseFolderIfNeeded() else { return }
+                finish()
+                Task {
+                    let copied = await Output.copy(s)
+                    guard let u = await Output.save(s, to: folder) else { return }
+                    Toast.show(copied ? "Copied and saved" : "Saved", detail: u.lastPathComponent)
+                }
             case .close: finish()
             }
         }
@@ -444,22 +451,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     @objc func rerollHandDrawn(_ sender: Any?) { canvas.rerollHandDrawn() }
 
     @objc func copyImage(_ sender: Any?) {
-        guard let s = session, let i = Renderer.export(s) else { return }
-        Output.copyImage(i)
-        Toast.show("Copied", detail: nil)
+        guard let s = session else { return }
+        Output.copyWithToast(s)
         finish()
     }
 
     @objc func save(_ sender: Any?) {
         guard let s = session else { return }
-        HistoryStore.shared.store(s)
-        if let u = Output.save(s) { Toast.show("Saved", detail: u.lastPathComponent, action: ("Show in Finder", { NSWorkspace.shared.activateFileViewerSelecting([u]) })); finish() }
+        guard let folder = Output.chooseFolderIfNeeded() else { return }
+        finish()
+        Task { savedToast(await Output.save(s, to: folder)) }
     }
 
     @objc func saveAs(_ sender: Any?) {
         guard let s = session else { return }
-        HistoryStore.shared.store(s)
-        if Output.saveAs(s, window: window) != nil { finish() }
+        guard let url = Output.chooseFile(for: s) else { return }
+        finish()
+        Task { savedToast(await Output.save(s, as: url)) }
+    }
+
+    private func savedToast(_ url: URL?) {
+        guard let url else { return }
+        Toast.show("Saved", detail: url.lastPathComponent, action: ("Show in Finder", { NSWorkspace.shared.activateFileViewerSelecting([url]) }))
     }
 
     @objc func printImage(_ sender: Any?) { if let s = session { Output.print(s) } }

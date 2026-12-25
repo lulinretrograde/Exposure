@@ -61,8 +61,7 @@ final class UploadService: ObservableObject {
     }
 
     init() {
-        dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Exposure", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        dir = AppFolders.support
         if let d = try? Data(contentsOf: uploadersURL), let u = try? JSONDecoder().decode([CustomUploader].self, from: d) { uploaders = u }
         if let d = try? Data(contentsOf: recordsURL), let r = try? JSONDecoder().decode([UploadRecord].self, from: d) { records = r }
         if let d = UserDefaults.standard.data(forKey: "upload.destination") { destination = try? JSONDecoder().decode(Destination.self, from: d) }
@@ -105,30 +104,44 @@ final class UploadService: ObservableObject {
 
     // MARK: Upload
 
-    func upload(_ data: Data, fileName: String, mimeType: String, historyID: UUID? = nil) async throws -> UploadRecord {
+    func upload(_ data: Data, fileName: String, mimeType: String, historyID: UUID? = nil,
+                progress: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> UploadRecord {
         guard let dest = destination else { throw CustomUploader.UploadError.server("Choose an upload destination in Settings first.") }
         inFlight += 1
         defer { inFlight -= 1 }
         let result: CustomUploader.Result
         switch dest {
-        case .s3: result = try await uploadS3(data, fileName: fileName, mimeType: mimeType)
+        case .s3: result = try await uploadS3(data, fileName: fileName, mimeType: mimeType, progress: progress)
         case let .custom(id):
             guard let u = uploaders.first(where: { $0.id == id }) else { throw CustomUploader.UploadError.server("The selected uploader no longer exists.") }
-            result = try await uploadCustom(u, data, fileName: fileName, mimeType: mimeType)
+            result = try await uploadCustom(u, data, fileName: fileName, mimeType: mimeType, progress: progress)
         }
         let rec = UploadRecord(fileName: fileName, url: result.url, deletionURL: result.deletionURL, destination: name(of: dest), historyID: historyID)
-        records.insert(rec, at: 0)
-        saveRecords()
+        add(rec)
         return rec
     }
 
-    private func uploadCustom(_ u: CustomUploader, _ data: Data, fileName: String, mimeType: String) async throws -> CustomUploader.Result {
+    func add(_ r: UploadRecord) {
+        records.insert(r, at: 0)
+        saveRecords()
+    }
+
+    private func uploadCustom(_ u: CustomUploader, _ data: Data, fileName: String, mimeType: String,
+                              progress: @escaping @MainActor (Double) -> Void) async throws -> CustomUploader.Result {
         var ctx = TemplateContext()
         ctx.ask = { kind, args in
-            DispatchQueue.main.sync { MainActor.assumeIsolated { UploadService.prompt(kind: kind, args: args) } }
+            // Requests are built on the main thread, where waiting for the main queue would never return.
+            if Thread.isMainThread { return MainActor.assumeIsolated { UploadService.ask(kind, args) } }
+            return DispatchQueue.main.sync { MainActor.assumeIsolated { UploadService.ask(kind, args) } }
         }
-        let req = try u.makeRequest(file: data, fileName: fileName, mimeType: mimeType, context: ctx)
-        let (body, resp) = try await URLSession.shared.data(for: req)
+        var req = try u.makeRequest(file: data, fileName: fileName, mimeType: mimeType, context: ctx)
+        let payload = req.httpBody
+        req.httpBody = nil
+        let (body, resp) = if let payload {
+            try await URLSession.shared.upload(for: req, from: payload, delegate: UploadProgress(progress))
+        } else {
+            try await URLSession.shared.data(for: req)
+        }
         let http = resp as? HTTPURLResponse
         var headers: [String: String] = [:]
         for (k, v) in http?.allHeaderFields ?? [:] { headers["\(k)"] = "\(v)" }
@@ -136,7 +149,8 @@ final class UploadService: ObservableObject {
                            fileName: fileName, context: ctx)
     }
 
-    private func uploadS3(_ data: Data, fileName: String, mimeType: String) async throws -> CustomUploader.Result {
+    private func uploadS3(_ data: Data, fileName: String, mimeType: String,
+                              progress: @escaping @MainActor (Double) -> Void) async throws -> CustomUploader.Result {
         let c = Prefs.s3
         let key = c.objectKey(for: fileName)
         guard let url = c.objectURL(key: key) else { throw CustomUploader.UploadError.invalidURL(c.endpoint) }
@@ -144,7 +158,7 @@ final class UploadService: ObservableObject {
         req.httpMethod = "PUT"
         req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
         SigV4.sign(&req, body: data, accessKey: c.accessKey, secretKey: s3Secret, region: c.region)
-        let (body, resp) = try await URLSession.shared.upload(for: req, from: data)
+        let (body, resp) = try await URLSession.shared.upload(for: req, from: data, delegate: UploadProgress(progress))
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let msg = String(data: body, encoding: .utf8).flatMap { UploaderTemplate.regexValue($0, pattern: "<Message>(.*?)</Message>", group: "1") }
@@ -155,6 +169,7 @@ final class UploadService: ObservableObject {
     }
 
     /// Removes the file from the server when possible (S3 or a deletion URL), then from the list.
+    /// When the server refuses, the entry stays: it holds the only link for trying again.
     func delete(_ r: UploadRecord) async {
         if let del = r.deletionURL, let url = URL(string: del) {
             if r.destination == name(of: .s3) {
@@ -162,7 +177,17 @@ final class UploadService: ObservableObject {
                 req.httpMethod = "DELETE"
                 let c = Prefs.s3
                 SigV4.sign(&req, body: Data(), accessKey: c.accessKey, secretKey: s3Secret, region: c.region)
-                _ = try? await URLSession.shared.data(for: req)
+                do {
+                    let (_, resp) = try await URLSession.shared.data(for: req)
+                    let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    // 404: already gone, which is what was asked for.
+                    guard (200..<300).contains(status) || status == 404 else {
+                        throw CustomUploader.UploadError.server("The server answered with status \(status).")
+                    }
+                } catch {
+                    Toast.show("Could not delete \(r.fileName)", detail: error.localizedDescription)
+                    return
+                }
             } else {
                 NSWorkspace.shared.open(url)
             }
@@ -175,6 +200,9 @@ final class UploadService: ObservableObject {
         records.removeAll { $0.id == r.id }
         saveRecords()
     }
+
+    /// Replaced by the self test, which cannot click an alert.
+    static var ask: (String, [String]) -> String? = { prompt(kind: $0, args: $1) }
 
     private static func prompt(kind: String, args: [String]) -> String? {
         let alert = NSAlert()
@@ -192,5 +220,17 @@ final class UploadService: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+}
+
+/// Reports sent bytes on the main thread.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    private let report: @MainActor (Double) -> Void
+    init(_ report: @escaping @MainActor (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let fraction = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        DispatchQueue.main.async { [report] in MainActor.assumeIsolated { report(fraction) } }
     }
 }

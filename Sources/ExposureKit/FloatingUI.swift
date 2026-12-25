@@ -23,11 +23,16 @@ enum Toast {
     private static var panel: FloatingPanel?
     private static var timer: Timer?
     private static var action: (() -> Void)?
+    private static var detailField: NSTextField?
+    /// Identifies the toast on screen, so slow work only updates or hides its own.
+    private(set) static var current = 0
 
     static func show(_ title: String, detail: String?, action: (String, () -> Void)? = nil, sticky: Bool = false) {
         timer?.invalidate()
         panel?.orderOut(nil)
         Self.action = action?.1
+        detailField = nil
+        current += 1
 
         let effect = NSVisualEffectView()
         effect.material = .popover
@@ -49,6 +54,9 @@ enum Toast {
             d.preferredMaxLayoutWidth = 320
             d.lineBreakMode = .byTruncatingTail
             stack.addArrangedSubview(d)
+            detailField = d
+            // Room for progress text to change without resizing the panel.
+            if sticky { d.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true }
         }
         let row = NSStackView(views: [stack])
         row.alignment = .centerY
@@ -77,8 +85,13 @@ enum Toast {
         }
     }
 
-    static func hide() {
-        guard let p = panel else { return }
+    static func update(_ id: Int, detail: String) {
+        guard id == current, panel != nil, detailField?.stringValue != detail else { return }
+        detailField?.stringValue = detail
+    }
+
+    static func hide(_ id: Int? = nil) {
+        guard let p = panel, id == nil || id == current else { return }
         panel = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
     }
@@ -180,8 +193,13 @@ final class ThumbnailPanel: FloatingPanel {
         if ThumbnailPanel.current === self { ThumbnailPanel.current = nil }
     }
 
-    @objc private func copyImage() { if let i = Renderer.export(session) { Output.copyImage(i); Toast.show("Copied", detail: nil) }; dismiss() }
-    @objc private func save() { if let u = Output.save(session) { Toast.show("Saved", detail: u.lastPathComponent) }; dismiss() }
+    @objc private func copyImage() { Output.copyWithToast(session); dismiss() }
+    @objc private func save() {
+        let s = session
+        guard let folder = Output.chooseFolderIfNeeded() else { return }
+        dismiss()
+        Task { if let u = await Output.save(s, to: folder) { Toast.show("Saved", detail: u.lastPathComponent) } }
+    }
     @objc private func ocr() { let s = session; dismiss(); Task { if let i = Renderer.export(s) { await TextRecognition.copyText(from: i) } } }
     @objc private func pin() { PinWindow.show(session); dismiss() }
     @objc private func upload() { Output.upload(session); dismiss() }
@@ -350,7 +368,7 @@ private final class PinContentView: NSView {
         m.addItem(withTitle: "Close", action: #selector(closePin), keyEquivalent: "").target = self
         NSMenu.popUpContextMenu(m, with: event, for: self)
     }
-    @objc private func copyPin() { MainActor.assumeIsolated { if let p = pin, let i = Renderer.export(p.session) { Output.copyImage(i) } } }
+    @objc private func copyPin() { MainActor.assumeIsolated { if let p = pin { Output.copyWithToast(p.session) } } }
     @objc private func editPin() { MainActor.assumeIsolated { pin?.editPin() } }
     @objc private func closePin() { MainActor.assumeIsolated { pin?.closePin() } }
 }
