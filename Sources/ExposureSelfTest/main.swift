@@ -322,6 +322,27 @@ check("template: escapes, regex groups, headers, plain response") {
     try expect(r.url == "https://files.catbox.moe/abc.png")
 }
 
+// MARK: Selection
+
+check("selection: grips, moving and resizing stay in bounds") {
+    let b = CGRect(x: 0, y: 0, width: 100, height: 80), r = CGRect(x: 20, y: 20, width: 40, height: 30)
+    typealias G = SelectionGeometry
+    try expect(G.grip(at: CGPoint(x: 40, y: 35), of: r, slop: 5) == .inside)
+    try expect(G.grip(at: CGPoint(x: 18, y: 18), of: r, slop: 5) == .edge(dx: -1, dy: -1))
+    try expect(G.grip(at: CGPoint(x: 61, y: 35), of: r, slop: 5) == .edge(dx: 1, dy: 0))
+    try expect(G.grip(at: CGPoint(x: 90, y: 35), of: r, slop: 5) == nil)
+    try expect(G.move(r, dx: 500, dy: -500, in: b) == CGRect(x: 60, y: 0, width: 40, height: 30))
+    try expect(G.resize(r, dx: 1, dy: 0, to: CGPoint(x: 10, y: 0), ratio: nil, in: b) == CGRect(x: 10, y: 20, width: 10, height: 30), "no flip")
+}
+check("selection: a locked ratio holds in every direction, also at the edge") {
+    let b = CGRect(x: 0, y: 0, width: 100, height: 80), a = CGPoint(x: 50, y: 40)
+    for p in [CGPoint(x: 90, y: 50), CGPoint(x: 0, y: 0), CGPoint(x: 300, y: 45), CGPoint(x: 55, y: 200), CGPoint(x: 20, y: 70)] {
+        let r = SelectionGeometry.rect(from: a, to: p, ratio: 16 / 9, in: b), k = r.width / r.height
+        try expect(near(k, 16.0 / 9, 0.001) || near(k, 9.0 / 16, 0.001), "\(p): \(r)")
+        try expect(b.insetBy(dx: -0.001, dy: -0.001).contains(r), "\(p): \(r) leaves the screen")
+    }
+}
+
 // MARK: Results that must survive speed work
 
 /// Text-like rows with some noise, so every algorithm has real edges to deal with.
