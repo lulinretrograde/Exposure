@@ -71,6 +71,8 @@ final class CaptureService {
     func capture(screen: NSScreen, rect: CGRect? = nil, mode: String) async throws -> Capture {
         guard CGPreflightScreenCaptureAccess() else { throw CaptureError.noPermission }
         let id = Self.displayID(of: screen)
+        // The cache may predate our first window; without this a toast or pin could end up in the picture.
+        if ownApp.isEmpty, NSApp.windows.contains(where: \.isVisible) { await refresh() }
         let display = try await display(for: id)
         // Exclude our own windows (thumbnail, pins, toasts) from every capture.
         let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
