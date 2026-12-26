@@ -145,6 +145,35 @@ enum KitChecks {
             _ = try wait { await svc.delete(r) as Void? }
             try expect(!svc.records.contains(r), "record kept")
         }
+        check("selector: the picture is upright and only the selection is undimmed") {
+            var b = PixelBuffer(width: 400, height: 300, fill: RGB8(200, 200, 200))
+            b.fillRect(IntRect(x: 0, y: 0, width: 400, height: 60), with: RGB8(250, 0, 0))
+            let v = SelectorArt(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+            let w = NSWindow(contentRect: v.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.contentView = v
+            v.setImage(b.makeImage())
+            var st = SelectorArt.State()
+            st.imageFrame = v.bounds
+            st.hole = CGRect(x: 200, y: 150, width: 100, height: 80)
+            st.label = "100 × 80"
+            st.loupe = (b, 30, 200, NSPoint(x: 30, y: 200))
+            v.show(st)
+            v.layoutSubtreeIfNeeded()
+            let ctx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            w.displayIfNeeded()
+            CATransaction.flush()
+            // A flipped view renders upside down into a y-up bitmap.
+            ctx.translateBy(x: 0, y: 300)
+            ctx.scaleBy(x: 1, y: -1)
+            v.layer!.render(in: ctx)
+            let img = ctx.makeImage()!
+            if let p = ProcessInfo.processInfo.environment["SELECTOR_PNG"] { try ImageUtil.pngData(img)!.write(to: URL(fileURLWithPath: p)) }
+            let px = PixelBuffer(cgImage: img)!
+            try expect(px.pixel(350, 20).r > 150 && px.pixel(350, 20).g < 20, "top is \(px.pixel(350, 20))")
+            try expect(px.pixel(250, 190) == RGB8(200, 200, 200), "selection is \(px.pixel(250, 190))")
+            try expect(px.pixel(350, 280).r < 160, "outside is \(px.pixel(350, 280))")
+        }
         check("undo: raster steps are capped by memory, drawing steps by count") {
             let s = session()
             for i in 0..<300 { s.edit { $0.document.sourceWindow = "\(i)" } }

@@ -45,7 +45,7 @@ enum KeyBindings {
         Entry(context: "Output", keys: "⇧⌘C, Esc", effect: "copy PNG (Esc behaviour in settings)"),
         Entry(context: "Output", keys: "⌘S / ⇧⌘S", effect: "save / save as"),
         Entry(context: "Output", keys: "⌘E or F2", effect: "upload"),
-        Entry(context: "Area capture", keys: "L / hold Z / ⌘ / WASD / ⇧ / Space Space", effect: "loupe / 10× / slow / nudge / square / legacy mode"),
+        Entry(context: "Area capture", keys: "L / hold Z / ⌘ / WASD / ⇧ / R / Space Space", effect: "loupe / 10× / slow / nudge / square / ratio / legacy mode"),
         Entry(context: "Help", keys: "?", effect: "this overlay"),
     ]
 }

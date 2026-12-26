@@ -56,6 +56,7 @@ private struct GeneralSettings: View {
     @AppStorage(Prefs.Key.windowBackground) var windowBG = WindowBackground.wallpaper.rawValue
     @AppStorage(Prefs.Key.windowSolidColor) var solid = "#3B82F6"
     @AppStorage(Prefs.Key.legacyArea) var legacy = false
+    @AppStorage(Prefs.Key.adjustArea) var adjust = false
     @AppStorage(Prefs.Key.defaultZoom) var zoom = DefaultZoom.fit.rawValue
     @AppStorage(Prefs.Key.hideMenuIcon) var hideIcon = false
     @ObservedObject private var m = GeneralModel.shared
@@ -86,6 +87,7 @@ private struct GeneralSettings: View {
                         set: { solid = NSColor($0).hexString }), supportsOpacity: false)
                 }
                 Toggle("Select areas on the live screen instead of freezing it", isOn: $legacy)
+                Toggle("Adjust the selection before capturing", isOn: $adjust)
                 Picker("Editor opens at", selection: $zoom) {
                     ForEach(DefaultZoom.allCases) { Text($0.title).tag($0.rawValue) }
                 }

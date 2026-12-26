@@ -94,6 +94,7 @@ enum Prefs {
         static let s3 = "upload.s3"
         static let uploads = "upload.list"
         static let counter = "save.counter"
+        static let adjustArea = "area.adjust"
         static let historyLimit = "history.limit"
     }
 
@@ -129,6 +130,7 @@ enum Prefs {
             Key.showPoints: false,
             Key.rulerSensitivity: 8,
             Key.counter: 1,
+            Key.adjustArea: false,
             Key.historyLimit: 100,
         ])
     }
@@ -152,6 +154,7 @@ enum Prefs {
     static var urlAPI: Bool { d.bool(forKey: Key.urlAPI) }
     static var escAction: EscAction { EscAction(rawValue: d.string(forKey: Key.escAction) ?? "") ?? .copy }
     static var hideMenuIcon: Bool { d.bool(forKey: Key.hideMenuIcon) }
+    static var adjustArea: Bool { d.bool(forKey: Key.adjustArea) }
     static var historyLimit: Int { d.integer(forKey: Key.historyLimit) }
     static var ocrRemoveBreaks: Bool { d.bool(forKey: Key.ocrRemoveBreaks) }
 
