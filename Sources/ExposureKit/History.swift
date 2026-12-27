@@ -13,6 +13,23 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
     var text: String?
 
     func hash(into h: inout Hasher) { h.combine(id) }
+
+    /// Every word has to appear somewhere; empty filters match everything.
+    func matches(search: String, app wantedApp: String = "", mode wantedMode: String = "") -> Bool {
+        guard wantedApp.isEmpty || app == wantedApp, wantedMode.isEmpty || mode == wantedMode else { return false }
+        let words = search.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let haystack = [app, mode, uploadURL ?? "", savedPath ?? "", text ?? ""].joined(separator: "\n")
+        return words.allSatisfy { haystack.localizedStandardContains($0) }
+    }
+
+    static func modeTitle(_ mode: String) -> String {
+        switch mode {
+        case "area": "Area"; case "window": "Window"; case "fullscreen": "Fullscreen"; case "scrolling": "Scrolling"
+        case "delayed": "Delayed"; case "clipboard": "Clipboard"; case "file": "File"
+        default: mode.capitalized
+        }
+    }
 }
 
 /// Every shot is kept on disk as its document plus base pixels, so annotations stay editable when reopened.
@@ -35,6 +52,7 @@ final class HistoryStore: ObservableObject {
     private var ticket = 0
     /// Which base pixels are already on disk, so storing again after a copy or save does not encode them again.
     private var writtenBase: [UUID: UUID] = [:]
+    private var revisions: [UUID: Int] = [:]
     private var reportedFailure = false
 
     init(root: URL) {
@@ -93,6 +111,7 @@ final class HistoryStore: ObservableObject {
         let snap = s.snapshot()
         let writeBase = writtenBase[id] != s.baseID
         writtenBase[id] = s.baseID
+        if writeBase { revisions[id, default: 0] += 1 }
         ticket += 1
         let mine = ticket
         pending[id] = (snap, mine)
@@ -114,6 +133,14 @@ final class HistoryStore: ObservableObject {
             }
         }
         trim()
+        saveIndex()
+    }
+
+    /// Changes whenever the pixels of an entry do.
+    func revision(_ id: UUID) -> Int { revisions[id, default: 0] }
+
+    func forgetText() {
+        for i in entries.indices { entries[i].text = nil }
         saveIndex()
     }
 
@@ -201,6 +228,7 @@ final class HistoryStore: ObservableObject {
         pending[id] = nil
         writtenBase[id] = nil
         thumbnailVersions[id] = nil
+        revisions[id, default: 0] += 1
         let dir = folder(id)
         queue.async { try? FileManager.default.removeItem(at: dir) }
     }

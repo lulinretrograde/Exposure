@@ -95,6 +95,7 @@ enum Prefs {
         static let uploads = "upload.list"
         static let counter = "save.counter"
         static let adjustArea = "area.adjust"
+        static let historyText = "history.text"
         static let historyLimit = "history.limit"
     }
 
@@ -132,6 +133,7 @@ enum Prefs {
             Key.counter: 1,
             Key.adjustArea: false,
             Key.historyLimit: 100,
+            Key.historyText: true,
         ])
     }
 
@@ -155,6 +157,7 @@ enum Prefs {
     static var escAction: EscAction { EscAction(rawValue: d.string(forKey: Key.escAction) ?? "") ?? .copy }
     static var hideMenuIcon: Bool { d.bool(forKey: Key.hideMenuIcon) }
     static var adjustArea: Bool { d.bool(forKey: Key.adjustArea) }
+    static var historyText: Bool { d.bool(forKey: Key.historyText) }
     static var historyLimit: Int { d.integer(forKey: Key.historyLimit) }
     static var ocrRemoveBreaks: Bool { d.bool(forKey: Key.ocrRemoveBreaks) }
 

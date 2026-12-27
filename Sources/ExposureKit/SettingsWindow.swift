@@ -391,6 +391,8 @@ private struct AdvancedSettings: View {
     @AppStorage(Prefs.Key.urlAPI) var urlAPI = false
     @AppStorage(Prefs.Key.escAction) var esc = EscAction.copy.rawValue
     @AppStorage(Prefs.Key.ocrRemoveBreaks) var removeBreaks = false
+    @AppStorage(Prefs.Key.historyLimit) var limit = 100
+    @AppStorage(Prefs.Key.historyText) var searchText = true
     @ObservedObject var history = HistoryStore.shared
 
     var body: some View {
@@ -407,9 +409,15 @@ private struct AdvancedSettings: View {
                 Text("Lets Shortcuts, Raycast, Alfred and scripts trigger captures, for example exposure://grab/area?then=copy,upload. Any app or web page could use it, so leave it off unless you need it.").foregroundStyle(.secondary)
             }
             Section {
-                LabeledContent("History") {
+                Picker("Keep", selection: $limit) {
+                    ForEach([50, 100, 250, 500, 1000], id: \.self) { Text("\($0) captures").tag($0) }
+                }
+                .onChange(of: limit) { _, _ in history.trim(); history.measureDiskUsage() }
+                Toggle("Search text in captures", isOn: $searchText)
+                    .onChange(of: searchText) { _, on in if on { HistoryTextIndexer.shared.wake() } else { HistoryTextIndexer.shared.forget() } }
+                LabeledContent("Stored") {
                     HStack {
-                        Text("\(history.entries.count) captures").foregroundStyle(.secondary)
+                        Text("\(history.entries.count) captures, \(ByteCountFormatter.string(fromByteCount: history.diskUsage, countStyle: .file))").foregroundStyle(.secondary)
                         Button("Show") { HistoryWindow.show() }
                         Button("Clear…") {
                             let a = NSAlert()
@@ -417,11 +425,14 @@ private struct AdvancedSettings: View {
                             a.informativeText = "Saved files and uploads are not affected."
                             a.addButton(withTitle: "Clear")
                             a.addButton(withTitle: "Cancel")
-                            if a.runModal() == .alertFirstButtonReturn { history.clear() }
+                            if a.runModal() == .alertFirstButtonReturn { history.clear(); history.measureDiskUsage() }
                         }
                     }
                 }
+            } header: { Text("History") } footer: {
+                Text("Text is recognised on this Mac while you are not using it. Lowering the limit removes the oldest captures.").foregroundStyle(.secondary)
             }
+            .onAppear { history.measureDiskUsage() }
         }
         .formStyle(.grouped)
     }

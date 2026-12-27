@@ -10,9 +10,9 @@ enum TextRecognition {
         case nothing
     }
 
-    static func recognize(_ image: CGImage) async -> Outcome {
+    static func recognize(_ image: CGImage, qos: DispatchQoS.QoSClass = .userInitiated) async -> Outcome {
         await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: qos).async {
                 let handler = VNImageRequestHandler(cgImage: image)
                 let barcodes = VNDetectBarcodesRequest()
                 barcodes.symbologies = [.qr]

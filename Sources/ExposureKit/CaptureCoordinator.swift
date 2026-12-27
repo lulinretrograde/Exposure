@@ -110,6 +110,7 @@ final class CaptureCoordinator {
     func deliver(_ s: ShotSession, then: [AfterAction]? = nil) {
         last = s
         HistoryStore.shared.store(s)
+        HistoryTextIndexer.shared.wake()
         var actions = then ?? []
         if then == nil {
             if Prefs.afterCopy { actions.append(.copy) }

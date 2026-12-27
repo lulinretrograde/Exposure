@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 enum HistoryWindow {
@@ -18,6 +19,7 @@ enum HistoryWindow {
             w.isReleasedWhenClosed = false
             controller = NSWindowController(window: w)
         }
+        HistoryTextIndexer.shared.wake()
         AppDelegate.shared?.updateActivationPolicy(editorVisible: true)
         NSApp.activate(ignoringOtherApps: true)
         controller?.showWindow(nil)
@@ -29,6 +31,23 @@ final class HistoryModel: ObservableObject {
     @Published var showUploads = false
     @Published var search = ""
     @Published var selection = Set<UUID>()
+    @Published var app = ""
+    @Published var mode = ""
+    @Published var picked = Set<UUID>()
+    /// Where a Shift-click range starts.
+    var anchor: UUID?
+
+    func click(_ id: UUID, in order: [UUID], modifiers: NSEvent.ModifierFlags) {
+        if modifiers.contains(.shift), let a = anchor.flatMap(order.firstIndex(of:)), let b = order.firstIndex(of: id) {
+            picked = Set(order[min(a, b)...max(a, b)])
+        } else if modifiers.contains(.command) {
+            if picked.remove(id) == nil { picked.insert(id) }
+            anchor = id
+        } else {
+            picked = [id]
+            anchor = id
+        }
+    }
 }
 
 private struct HistoryView: View {
@@ -54,47 +73,118 @@ private struct HistoryView: View {
     }
 
     private var filteredEntries: [HistoryEntry] {
-        guard !model.search.isEmpty else { return history.entries }
-        return history.entries.filter { "\($0.app) \($0.mode) \($0.uploadURL ?? "") \($0.savedPath ?? "")".localizedCaseInsensitiveContains(model.search) }
+        history.entries.filter { $0.matches(search: model.search, app: model.app, mode: model.mode) }
     }
 
+    @ViewBuilder
     private var capturesGrid: some View {
-        Group {
-            if history.entries.isEmpty {
-                ContentUnavailableView("No Captures", systemImage: "photo.on.rectangle", description: Text("Screenshots you take appear here."))
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 14)], spacing: 14) {
-                        ForEach(filteredEntries) { e in
-                            CaptureCell(entry: e, url: history.thumbnailURL(e.id))
-                                .onTapGesture(count: 2) { open(e) }
-                                .contextMenu { menu(for: e) }
+        let shown = filteredEntries
+        if history.entries.isEmpty {
+            ContentUnavailableView("No Captures", systemImage: "photo.on.rectangle", description: Text("Screenshots you take appear here."))
+        } else {
+            VStack(spacing: 0) {
+                filterBar(count: shown.count)
+                Divider()
+                if shown.isEmpty {
+                    ContentUnavailableView("No Matches", systemImage: "magnifyingglass", description: Text("Try fewer words or another filter."))
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 14)], spacing: 14) {
+                            ForEach(shown) { e in
+                                CaptureCell(entry: e, url: history.thumbnailURL(e.id), version: history.thumbnailVersions[e.id] ?? 0,
+                                            selected: model.picked.contains(e.id))
+                                    .onTapGesture(count: 2) { open(e) }
+                                    .simultaneousGesture(TapGesture().onEnded {
+                                        model.click(e.id, in: shown.map(\.id), modifiers: NSEvent.modifierFlags)
+                                    })
+                                    .onDrag { dragItem(e) }
+                                    .contextMenu { menu(for: e) }
+                            }
                         }
+                        .padding(16)
                     }
-                    .padding(16)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .onDeleteCommand { remove(model.picked) }
                 }
             }
         }
     }
 
+    private func filterBar(count: Int) -> some View {
+        HStack(spacing: 12) {
+            Picker("App", selection: $model.app) {
+                Text("All Apps").tag("")
+                ForEach(Set(history.entries.map(\.app)).subtracting([""]).sorted(), id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Type", selection: $model.mode) {
+                Text("All Types").tag("")
+                ForEach(Set(history.entries.map(\.mode)).sorted(), id: \.self) { Text(HistoryEntry.modeTitle($0)).tag($0) }
+            }
+            Spacer()
+            Text(model.picked.count > 1 ? "\(model.picked.count) selected" : "\(count) captures").foregroundStyle(.secondary)
+        }
+        .labelsHidden()
+        .fixedSize(horizontal: false, vertical: true)
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    /// The PNG is rendered when the drop target asks for it.
+    private func dragItem(_ e: HistoryEntry) -> NSItemProvider {
+        let p = NSItemProvider()
+        p.suggestedName = [e.app, HistoryEntry.modeTitle(e.mode)].filter { !$0.isEmpty }.joined(separator: " ")
+        p.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { done in
+            Task { @MainActor in
+                let url = HistoryStore.shared.load(e.id).flatMap(Output.temporaryFile)
+                done(url, false, url == nil ? CocoaError(.fileNoSuchFile) : nil)
+            }
+            return nil
+        }
+        return p
+    }
+
+    private func remove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        if ids.count > 1 {
+            let a = NSAlert()
+            a.messageText = "Remove \(ids.count) captures from history?"
+            a.informativeText = "Saved files and uploads are not affected."
+            a.addButton(withTitle: "Remove")
+            a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
+        history.remove(ids)
+        model.picked.subtract(ids)
+    }
+
+    /// Acts on the whole selection when the clicked capture is part of it.
     @ViewBuilder
     private func menu(for e: HistoryEntry) -> some View {
-        Button("Open in Editor") { open(e) }
-        Button("Copy Image") {
-            if let s = history.load(e.id) { Output.copyWithToast(s) }
-        }
-        if let u = e.uploadURL {
-            Button("Copy Link") { Output.copyString(u) }
-            Button("Open Link") { if let url = URL(string: u) { NSWorkspace.shared.open(url) } }
+        let ids = model.picked.contains(e.id) && model.picked.count > 1 ? model.picked : [e.id]
+        if ids.count > 1 {
+            Button("Pin \(ids.count) Captures") { for id in ids { if let s = history.load(id) { PinWindow.show(s) } } }
+            Button("Upload \(ids.count) Captures") { for id in ids { if let s = history.load(id) { Output.upload(s) } } }
+            Divider()
+            Button("Remove \(ids.count) from History…", role: .destructive) { remove(ids) }
         } else {
-            Button("Upload") { if let s = history.load(e.id) { Output.upload(s) } }
+            Button("Open in Editor") { open(e) }
+            Button("Copy Image") { if let s = history.load(e.id) { Output.copyWithToast(s) } }
+            if let t = e.text, !t.isEmpty { Button("Copy Text") { Output.copyString(t); Toast.show("Text copied", detail: String(t.prefix(160))) } }
+            if let u = e.uploadURL {
+                Button("Copy Link") { Output.copyString(u) }
+                Button("Open Link") { if let url = URL(string: u) { NSWorkspace.shared.open(url) } }
+            } else {
+                Button("Upload") { if let s = history.load(e.id) { Output.upload(s) } }
+            }
+            if let p = e.savedPath, FileManager.default.fileExists(atPath: p) {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+            }
+            Button("Pin") { if let s = history.load(e.id) { PinWindow.show(s) } }
+            Divider()
+            Button("Remove from History", role: .destructive) { remove([e.id]) }
         }
-        if let p = e.savedPath, FileManager.default.fileExists(atPath: p) {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
-        }
-        Button("Pin") { if let s = history.load(e.id) { PinWindow.show(s) } }
-        Divider()
-        Button("Remove from History", role: .destructive) { history.remove(e.id) }
     }
 
     private func open(_ e: HistoryEntry) {
@@ -132,20 +222,25 @@ private struct HistoryView: View {
 private struct CaptureCell: View {
     let entry: HistoryEntry
     let url: URL
+    let version: Int
+    let selected: Bool
+    @StateObject private var loader = ThumbnailLoader()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
                 Color(nsColor: .quaternaryLabelColor).opacity(0.3)
-                if let img = NSImage(contentsOf: url) {
+                if let img = loader.image {
                     Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
                 }
             }
             .frame(height: 120)
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: selected ? 3 : 1))
+            .onAppear { loader.load(url, version: version) }
+            .onChange(of: version) { _, v in loader.load(url, version: v) }
             HStack(spacing: 4) {
-                Text(entry.app.isEmpty ? entry.mode.capitalized : entry.app).lineLimit(1)
+                Text(entry.app.isEmpty ? HistoryEntry.modeTitle(entry.mode) : entry.app).lineLimit(1)
                 if entry.uploadURL != nil {
                     Image(systemName: "link").foregroundStyle(.secondary).help(entry.uploadURL ?? "")
                 }

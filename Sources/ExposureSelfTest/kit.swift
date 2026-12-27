@@ -174,6 +174,34 @@ enum KitChecks {
             try expect(px.pixel(250, 190) == RGB8(200, 200, 200), "selection is \(px.pixel(250, 190))")
             try expect(px.pixel(350, 280).r < 160, "outside is \(px.pixel(350, 280))")
         }
+        check("history: search needs every word, filters combine") {
+            var e = HistoryEntry(id: UUID(), date: Date(), mode: "area", app: "Safari", size: .zero)
+            e.text = "Invoice 2026\nTotal 48 EUR"
+            try expect(e.matches(search: ""))
+            try expect(e.matches(search: "invoice safari"))
+            try expect(!e.matches(search: "invoice paid"))
+            try expect(e.matches(search: "total", app: "Safari", mode: "area"))
+            try expect(!e.matches(search: "total", app: "Mail"))
+        }
+        check("history: the limit drops the oldest captures and their files") {
+            let root = tempFolder()
+            defer { try? FileManager.default.removeItem(at: root); Prefs.d.removeObject(forKey: Prefs.Key.historyLimit) }
+            Prefs.d.set(2, forKey: Prefs.Key.historyLimit)
+            let h = HistoryStore(root: root), made = (0..<4).map { _ in session() }
+            made.forEach(h.store)
+            try flush(h)
+            try expect(h.entries.map(\.id) == [made[3].document.id, made[2].document.id])
+            let dirs = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { UUID(uuidString: $0) != nil }
+            try expect(dirs.count == 2, "\(dirs.count) folders left")
+        }
+        check("history: click, Command-click and Shift-click select like Finder") {
+            let m = HistoryModel(), ids = (0..<5).map { _ in UUID() }
+            m.click(ids[1], in: ids, modifiers: [])
+            m.click(ids[3], in: ids, modifiers: .shift)
+            try expect(m.picked == Set(ids[1...3]))
+            m.click(ids[2], in: ids, modifiers: .command)
+            try expect(m.picked == [ids[1], ids[3]])
+        }
         check("undo: raster steps are capped by memory, drawing steps by count") {
             let s = session()
             for i in 0..<300 { s.edit { $0.document.sourceWindow = "\(i)" } }
