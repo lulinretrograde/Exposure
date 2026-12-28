@@ -34,6 +34,7 @@ final class CaptureCoordinator {
         guard !busy, !AreaSelector.isActive else { return }
         guard Permissions.ensureScreenRecording() else { return }
         busy = true
+        Signposts.captureRequested()
         Task { @MainActor in
             defer { busy = false }
             do {
@@ -109,6 +110,7 @@ final class CaptureCoordinator {
 
     func deliver(_ s: ShotSession, then: [AfterAction]? = nil) {
         last = s
+        Signposts.captured()
         HistoryStore.shared.store(s)
         HistoryTextIndexer.shared.wake()
         var actions = then ?? []

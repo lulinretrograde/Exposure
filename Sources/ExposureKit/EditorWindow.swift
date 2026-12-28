@@ -278,6 +278,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
         w.makeFirstResponder(canvas)
+        Signposts.editorShown()
         canvas.layoutSubtreeIfNeeded()
         canvas.zoomToDefault()
         canvasSelectionChanged(canvas)

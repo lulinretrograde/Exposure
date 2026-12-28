@@ -42,6 +42,7 @@ final class AreaSelector {
             active = w
             NSApp.activate(ignoringOtherApps: true)
             w.makeKeyAndOrderFront(nil)
+            Signposts.overlayShown()
         }
     }
 
