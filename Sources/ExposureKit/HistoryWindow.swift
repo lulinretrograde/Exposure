@@ -117,10 +117,12 @@ private struct HistoryView: View {
                 Text("All Apps").tag("")
                 ForEach(Set(history.entries.map(\.app)).subtracting([""]).sorted(), id: \.self) { Text($0).tag($0) }
             }
+            .fixedSize()
             Picker("Type", selection: $model.mode) {
                 Text("All Types").tag("")
                 ForEach(Set(history.entries.map(\.mode)).sorted(), id: \.self) { Text(HistoryEntry.modeTitle($0)).tag($0) }
             }
+            .fixedSize()
             Spacer()
             Text(model.picked.count > 1 ? "\(model.picked.count) selected" : "\(count) captures").foregroundStyle(.secondary)
         }

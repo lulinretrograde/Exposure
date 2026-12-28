@@ -25,6 +25,8 @@ enum SettingsWindow {
         tc.tabStyle = .toolbar
         func add<V: View>(_ title: String, _ symbol: String, _ view: V) {
             let host = NSHostingController(rootView: view.frame(width: 520).fixedSize(horizontal: false, vertical: true))
+            // The tab controller shows this as the window title.
+            host.title = title
             host.sizingOptions = [.preferredContentSize]
             let item = NSTabViewItem(viewController: host)
             item.label = title

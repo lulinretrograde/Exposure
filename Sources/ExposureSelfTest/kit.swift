@@ -39,6 +39,27 @@ enum KitChecks {
         try wait { idle }
     }
 
+    static func shots(_ dir: URL) {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let h = HistoryStore.shared
+        for (i, app) in ["Safari", "Mail", "Xcode", "Safari", "Notes"].enumerated() {
+            let s = session(640, 400 + i * 40, RGB8(UInt8(60 + i * 40), 120, UInt8(220 - i * 40)))
+            s.document.sourceApp = app
+            h.store(s)
+        }
+        try? flush(h)
+        HistoryWindow.show()
+        SettingsWindow.show(tab: .advanced)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        for w in NSApp.windows where w.isVisible {
+            guard let v = w.contentView?.superview, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(w.title).png"))
+            w.orderOut(nil)
+        }
+        h.clear()
+    }
+
     static func run() {
         AppFolders.override = tempFolder()
         defer { try? FileManager.default.removeItem(at: AppFolders.support) }
@@ -202,6 +223,8 @@ enum KitChecks {
             m.click(ids[2], in: ids, modifiers: .command)
             try expect(m.picked == [ids[1], ids[3]])
         }
+        // Not a check by itself: EXPOSURE_UI_SHOTS=<folder> writes pictures of the windows to look at.
+        if let dir = ProcessInfo.processInfo.environment["EXPOSURE_UI_SHOTS"] { shots(URL(fileURLWithPath: dir)) }
         check("undo: raster steps are capped by memory, drawing steps by count") {
             let s = session()
             for i in 0..<300 { s.edit { $0.document.sourceWindow = "\(i)" } }
