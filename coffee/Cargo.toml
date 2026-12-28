@@ -1,0 +1,15 @@
+[package]
+name = "exposure-coffee"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Pinned: Coffee is young, and its API may change between patch releases.
+instant-coffee = "=0.1.2"
+
+[profile.dev.package.instant-coffee]
+opt-level = 1
+
+[profile.release]
+lto = "thin"

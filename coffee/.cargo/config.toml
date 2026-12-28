@@ -1,0 +1,3 @@
+[env]
+# Matches Package.swift. Rust would otherwise link for macOS 11.
+MACOSX_DEPLOYMENT_TARGET = "14.0"
