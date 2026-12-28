@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Exposure", targets: ["Exposure"]),
+        // Linked by the Coffee edition in coffee/ through the C functions in CInterface.swift.
+        .library(name: "ExposureKitStatic", type: .static, targets: ["ExposureKit"]),
     ],
     targets: [
         // Pure logic: image analysis, color math, stitching, OCR layout, naming, S3 signing, document model.

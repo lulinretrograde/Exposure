@@ -17,6 +17,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     private var styleButton: NSPopUpButton!
 
     private init() {
+        guard FrontEnd.shared == nil else {
+            // The other front end makes the window and hands it over with `adopt`.
+            super.init(window: nil)
+            canvas.delegate = self
+            return
+        }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "Exposure"
@@ -32,6 +38,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The other front end has put the window on screen: take the keyboard, as the canvas owns all editor keys.
+    func windowShown() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(canvas)
+        Signposts.editorShown()
+    }
+
+    /// Uses a window made elsewhere, with the canvas already inside it.
+    func adopt(_ w: NSWindow) { window = w }
 
     // MARK: Layout
 
@@ -268,7 +285,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     func showAndFit() {
         guard let w = window else { return }
-        AppDelegate.shared?.updateActivationPolicy(editorVisible: true)
+        if let f = FrontEnd.shared {
+            Activation.windowOpened()
+            // The canvas may not have a size yet; it fits itself once it gets one.
+            canvas.fitWhenSized()
+            f.send("editor")
+            canvasSelectionChanged(canvas)
+            return
+        }
+        Activation.windowOpened()
         if !w.isVisible {
             let screen = CaptureService.screenUnderCursor()
             if !screen.frame.intersects(w.frame) || w.frame.width < 100 {
@@ -293,14 +318,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     private func finish() {
         if let s = session { HistoryStore.shared.store(s) }
         window?.orderOut(nil)
-        AppDelegate.shared?.updateActivationPolicy(editorVisible: false)
+        Activation.windowClosed()
     }
 
     func storeIfVisible() { if window?.isVisible == true, let s = session { HistoryStore.shared.store(s) } }
 
     func windowWillClose(_ notification: Notification) {
         if let s = session { HistoryStore.shared.store(s) }
-        AppDelegate.shared?.updateActivationPolicy(editorVisible: false)
+        Activation.windowClosed()
     }
 
     // MARK: CanvasDelegate

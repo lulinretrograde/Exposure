@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Warm up: shareable content and the editor window exist before the first hotkey press.
         _ = EditorWindowController.shared
         Task { await CaptureService.shared.refresh() }
+        Signposts.launched()
         if !CGPreflightScreenCaptureAccess() { _ = Permissions.ensureScreenRecording() }
     }
 
@@ -73,18 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func registerHotkeys() {
         HotkeyCenter.shared.registerAll { action in
             MainActor.assumeIsolated { CaptureCoordinator.shared.perform(action) }
-        }
-    }
-
-    /// Regular app (Dock icon, menu bar) only while one of our windows is open.
-    func updateActivationPolicy(editorVisible: Bool) {
-        if editorVisible {
-            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-            return
-        }
-        DispatchQueue.main.async {
-            let visible = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
-            if !visible { NSApp.setActivationPolicy(.accessory) }
         }
     }
 

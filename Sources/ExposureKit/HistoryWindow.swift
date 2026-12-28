@@ -20,7 +20,7 @@ enum HistoryWindow {
             controller = NSWindowController(window: w)
         }
         HistoryTextIndexer.shared.wake()
-        AppDelegate.shared?.updateActivationPolicy(editorVisible: true)
+        Activation.windowOpened()
         NSApp.activate(ignoringOtherApps: true)
         controller?.showWindow(nil)
     }

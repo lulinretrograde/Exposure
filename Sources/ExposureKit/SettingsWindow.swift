@@ -13,7 +13,7 @@ enum SettingsWindow {
     static func show(tab: Tab? = nil) {
         if controller == nil { build() }
         if let tab { tabs?.selectedTabViewItemIndex = tab.rawValue }
-        AppDelegate.shared?.updateActivationPolicy(editorVisible: true)
+        Activation.windowOpened()
         NSApp.activate(ignoringOtherApps: true)
         controller?.window?.center()
         controller?.showWindow(nil)

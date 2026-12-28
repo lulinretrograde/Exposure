@@ -170,7 +170,19 @@ final class CanvasView: NSView, NSTextViewDelegate {
         delegate?.canvasStatusChanged(self)
     }
 
+    private var fitPending = false
+
+    func fitWhenSized() {
+        fitPending = bounds.width < 50 || bounds.height < 50
+        if !fitPending { zoomToDefault() }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
+        if fitPending, newSize.width >= 50, newSize.height >= 50 {
+            super.setFrameSize(newSize)
+            fitWhenSized()
+            return
+        }
         let c = toImage(NSPoint(x: bounds.midX, y: bounds.midY))
         super.setFrameSize(newSize)
         if session != nil { center(on: c) }

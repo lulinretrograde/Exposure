@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 /// Intervals for Instruments (Points of Interest). They cost next to nothing while nobody records.
@@ -23,5 +24,16 @@ enum Signposts {
     @MainActor static func captured() { if editor == nil { editor = poster.beginInterval("Capture to editor") } }
     @MainActor static func editorShown() {
         if let s = editor { poster.endInterval("Capture to editor", s); editor = nil }
+    }
+
+    /// With EXPOSURE_TIME_LAUNCH=1, prints the time from process start until hotkeys work.
+    static func launched() {
+        guard ProcessInfo.processInfo.environment["EXPOSURE_TIME_LAUNCH"] != nil else { return }
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return }
+        let t = info.kp_proc.p_starttime
+        let start = Double(t.tv_sec) + Double(t.tv_usec) / 1e6
+        FileHandle.standardError.write(Data("launched in \(Int((Date().timeIntervalSince1970 - start) * 1000)) ms\n".utf8))
     }
 }
