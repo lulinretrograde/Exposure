@@ -31,6 +31,15 @@ struct Shortcut: Codable, Equatable {
         return s + (Self.keyNames[keyCode] ?? Self.fKeys[keyCode] ?? "#\(keyCode)")
     }
 
+    /// The way Coffee writes shortcuts, for example "shift-cmd-1". Empty for keys it has no name for.
+    var chord: String {
+        let names = ["Space": "space", "↩": "enter", "⎋": "escape", "⌫": "backspace", "⇥": "tab", "←": "left", "→": "right", "↑": "up", "↓": "down"]
+        let key: String
+        if let n = Self.keyNames[keyCode] { key = names[n] ?? n.lowercased() } else if let f = Self.fKeys[keyCode], Int(f.dropFirst())! <= 12 { key = f.lowercased() } else { return "" }
+        let mods = [(controlKey, "ctrl"), (optionKey, "alt"), (shiftKey, "shift"), (cmdKey, "cmd")].filter { modifiers & UInt32($0.0) != 0 }
+        return (mods.map(\.1) + [key]).joined(separator: "-")
+    }
+
     static let fKeys: [UInt32: String] = [
         UInt32(kVK_F1): "F1", UInt32(kVK_F2): "F2", UInt32(kVK_F3): "F3", UInt32(kVK_F4): "F4", UInt32(kVK_F5): "F5",
         UInt32(kVK_F6): "F6", UInt32(kVK_F7): "F7", UInt32(kVK_F8): "F8", UInt32(kVK_F9): "F9", UInt32(kVK_F10): "F10",
