@@ -170,6 +170,12 @@ final class CanvasView: NSView, NSTextViewDelegate {
         delegate?.canvasStatusChanged(self)
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // Not the default since macOS 14, and `draw` fills everything it is given.
+        clipsToBounds = true
+    }
+
     private var fitPending = false
 
     func fitWhenSized() {
