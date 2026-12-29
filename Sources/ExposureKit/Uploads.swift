@@ -3,7 +3,8 @@ import ExposureCore
 import Security
 
 enum Keychain {
-    private static let service = "Exposure"
+    /// Follows the data folder, so a development build cannot overwrite the real secret.
+    private static let service = AppFolders.support.lastPathComponent
 
     static func set(_ value: String, for account: String) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
