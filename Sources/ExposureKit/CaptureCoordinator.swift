@@ -196,6 +196,12 @@ final class CaptureCoordinator {
 }
 
 enum Permissions {
+    /// EXPOSURE_NO_PROMPT=1 leaves the question out, for test runs with nobody there to answer.
+    @MainActor
+    static func askAtLaunch() {
+        if ProcessInfo.processInfo.environment["EXPOSURE_NO_PROMPT"] == nil { _ = ensureScreenRecording() }
+    }
+
     @MainActor
     static func ensureScreenRecording() -> Bool {
         if CGPreflightScreenCaptureAccess() { return true }

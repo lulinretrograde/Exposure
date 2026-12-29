@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        AppActions.quitIfAlreadyRunning()
         AppDelegate.shared = self
         Prefs.registerDefaults()
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = EditorWindowController.shared
         Task { await CaptureService.shared.refresh() }
         Signposts.launched()
-        if !CGPreflightScreenCaptureAccess() { _ = Permissions.ensureScreenRecording() }
+        Permissions.askAtLaunch()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -37,34 +38,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    /// A copy, save or history write that is still running finishes before the app goes away.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        EditorWindowController.shared.storeIfVisible()
-        func finishWhenDone() {
-            HistoryStore.shared.whenIdle {
-                if Output.isBusy { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: finishWhenDone) } else {
-                    NSApp.reply(toApplicationShouldTerminate: true)
-                }
-            }
-        }
-        finishWhenDone()
+        AppActions.whenReadyToQuit { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if url.pathExtension.lowercased() == "sxcu" {
-                do {
-                    let u = try UploadService.shared.importSXCU(url)
-                    Toast.show("Uploader added", detail: u.displayName, action: ("Settings", { SettingsWindow.show(tab: .destinations) }))
-                } catch { Toast.show("Could not import uploader", detail: error.localizedDescription) }
-            } else {
-                CaptureCoordinator.shared.open(file: url)
-            }
-        }
-    }
+    func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(AppActions.open) }
 
     @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s), let cmd = URLCommand.parse(url) else { return }
@@ -106,18 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let a = action, let sc = a.shortcut { Self.apply(sc, to: item) }
             menu.addItem(item)
         }
-        add("Capture Area", .area)
-        add("Capture Fullscreen", .fullscreen)
-        add("Capture Window", .window)
-        add("Capture Scrolling", .scrolling)
-        add("Capture Scrolling Upwards", .scrollingReverse)
-        add("Repeat Last Area", .repeatArea)
-        add("Capture in 3 Seconds", .delayed)
-        menu.addItem(.separator())
-        add("Capture Text", .ocr)
-        menu.addItem(.separator())
-        add("Open from Clipboard", .loadClipboard)
-        add("Open File…", .loadFile)
+        for row in AppActions.captureRows {
+            if let row { add(row.title, row.action) } else { menu.addItem(.separator()) }
+        }
         add("Reopen Last Capture", nil, #selector(reopen))
         menu.addItem(.separator())
         add("History…", nil, #selector(showHistory))
@@ -231,14 +203,18 @@ enum MainMenu {
             NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
         ])
         menu("Edit", [
-            item("Undo", #selector(EditorWindowController.undo(_:)), "z"),
-            item("Redo", #selector(EditorWindowController.redo(_:)), "z", [.command, .shift]),
+            // No fixed target: in a text field these belong to the field, in the editor window to its controller.
+            item("Undo", #selector(EditorWindowController.undo(_:)), "z", target: nil),
+            item("Redo", #selector(EditorWindowController.redo(_:)), "z", [.command, .shift], target: nil),
             .separator(),
-            item("Copy Text", #selector(EditorWindowController.ocr(_:)), "o"),
-            item("Paste Image", #selector(EditorWindowController.paste(_:)), "v"),
+            item("Cut", #selector(NSText.cut(_:)), "x", target: nil),
+            item("Copy", #selector(NSText.copy(_:)), "c", target: nil),
+            item("Paste", #selector(EditorWindowController.paste(_:)), "v", target: nil),
             item("Duplicate", #selector(EditorWindowController.duplicate(_:)), "d"),
-            item("Delete", #selector(EditorWindowController.delete(_:)), "\u{8}", []),
-            item("Select All", #selector(EditorWindowController.selectAll(_:)), "a"),
+            item("Delete", #selector(EditorWindowController.delete(_:)), "\u{8}", [], target: nil),
+            item("Select All", #selector(EditorWindowController.selectAll(_:)), "a", target: nil),
+            .separator(),
+            item("Copy Text in Image", #selector(EditorWindowController.ocr(_:)), "o"),
         ])
         menu("Image", [
             item("Rotate Left", #selector(EditorWindowController.rotateLeft(_:)), "l", [.command, .option]),
