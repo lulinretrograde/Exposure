@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ExposureCore
 
 // The functions other languages link against. Main thread only. Strings are UTF-8; the ones returned by
@@ -6,21 +7,28 @@ import ExposureCore
 
 public typealias ExposureEvent = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void
 
+@MainActor private var changes: AnyCancellable?
+
 /// Starts everything except windows and the menu bar item. `event` is called with a name and a payload.
 @_cdecl("exposure_start")
 public func exposureStart(_ event: @escaping ExposureEvent) {
     MainActor.assumeIsolated {
+        AppActions.quitIfAlreadyRunning()
         Prefs.registerDefaults()
         FrontEnd.shared = FrontEnd { name, payload in name.withCString { n in payload.withCString { p in event(n, p) } } }
         _ = EditorWindowController.shared
-        HotkeyCenter.shared.registerAll { a in MainActor.assumeIsolated { CaptureCoordinator.shared.perform(a) } }
-        NotificationCenter.default.addObserver(forName: .hotkeysChanged, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                HotkeyCenter.shared.registerAll { a in MainActor.assumeIsolated { CaptureCoordinator.shared.perform(a) } }
-            }
+        func registerHotkeys() {
+            HotkeyCenter.shared.registerAll { a in MainActor.assumeIsolated { CaptureCoordinator.shared.perform(a) } }
         }
+        registerHotkeys()
+        NotificationCenter.default.addObserver(forName: .hotkeysChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { registerHotkeys(); FrontEnd.shared?.send("menu") }
+        }
+        // `objectWillChange` fires before the change, so look on the next turn; many changes in one turn are one event.
+        changes = Publishers.Merge(HistoryStore.shared.objectWillChange, UploadService.shared.objectWillChange)
+            .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
+            .sink { _ in MainActor.assumeIsolated { FrontEnd.shared?.send("changed") } }
         Task { await CaptureService.shared.refresh() }
-        Signposts.launched()
     }
 }
 
@@ -31,9 +39,30 @@ public func exposureView(_ name: UnsafePointer<CChar>) -> UnsafeMutableRawPointe
     return MainActor.assumeIsolated {
         let view: NSView? = switch name {
         case "canvas": EditorWindowController.shared.canvas
+        case let n where n.hasPrefix("shortcut:"): recorder(String(n.dropFirst(9)))
         default: nil
         }
         return view.map { Unmanaged.passRetained($0).toOpaque() }
+    }
+}
+
+@MainActor private func recorder(_ action: String) -> NSView {
+    let v = ShortcutRecorderView()
+    v.bezelStyle = .rounded
+    v.action_ = HotkeyAction(rawValue: action)
+    v.refresh()
+    return v
+}
+
+/// Keeps a small panel above everything, including full-screen apps.
+@_cdecl("exposure_float")
+public func exposureFloat(_ window: UnsafeMutableRawPointer) {
+    let w = Unmanaged<NSWindow>.fromOpaque(window).takeUnretainedValue()
+    MainActor.assumeIsolated {
+        w.level = .statusBar
+        w.hidesOnDeactivate = false
+        w.hasShadow = true
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
     }
 }
 
@@ -52,24 +81,3 @@ public func exposureCall(_ name: UnsafePointer<CChar>, _ argument: UnsafePointer
 
 @_cdecl("exposure_free")
 public func exposureFree(_ s: UnsafeMutablePointer<CChar>?) { free(s) }
-
-@MainActor
-enum FrontEndCalls {
-    static func run(_ name: String, _ arg: String) -> String? {
-        switch name {
-        case "perform":
-            if let a = HotkeyAction(rawValue: arg) { CaptureCoordinator.shared.perform(a) }
-        case "open-file":
-            CaptureCoordinator.shared.open(file: URL(fileURLWithPath: arg))
-        case "tool":
-            if let t = Tool(rawValue: arg) { EditorWindowController.shared.canvas.tool = t }
-        case "editor-shown": EditorWindowController.shared.windowShown()
-        case "state":
-            let c = EditorWindowController.shared.canvas
-            return "tool=\(c.tool.rawValue) annotations=\(c.session?.document.annotations.count ?? -1) marquee=\(c.marquee.map { "\($0)" } ?? "none") key=\(c.window?.isKeyWindow ?? false) first=\(String(describing: c.window?.firstResponder)) active=\(NSApp.isActive)"
-        default:
-            NSLog("Exposure: unknown call \(name)")
-        }
-        return nil
-    }
-}

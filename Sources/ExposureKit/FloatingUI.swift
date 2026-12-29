@@ -33,6 +33,13 @@ enum Toast {
         Self.action = action?.1
         detailField = nil
         current += 1
+        if !sticky {
+            timer = Timer.scheduledTimer(withTimeInterval: action == nil ? 2.2 : 5, repeats: false) { _ in MainActor.assumeIsolated { hide() } }
+        }
+        if let f = FrontEnd.shared {
+            f.send("toast", json: ["title": title, "detail": detail ?? "", "action": action?.0 ?? "", "sticky": sticky])
+            return
+        }
 
         let effect = NSVisualEffectView()
         effect.material = .popover
@@ -80,23 +87,22 @@ enum Toast {
         p.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; p.animator().alphaValue = 1 }
         panel = p
-        if !sticky {
-            timer = Timer.scheduledTimer(withTimeInterval: action == nil ? 2.2 : 5, repeats: false) { _ in MainActor.assumeIsolated { hide() } }
-        }
     }
 
     static func update(_ id: Int, detail: String) {
+        if id == current, let f = FrontEnd.shared { f.send("toast-detail", detail); return }
         guard id == current, panel != nil, detailField?.stringValue != detail else { return }
         detailField?.stringValue = detail
     }
 
     static func hide(_ id: Int? = nil) {
+        if id == nil || id == current, let f = FrontEnd.shared { f.send("toast-hide"); return }
         guard let p = panel, id == nil || id == current else { return }
         panel = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
     }
 
-    fileprivate static func runAction() {
+    static func runAction() {
         let a = action
         hide()
         a?()
@@ -118,6 +124,7 @@ final class ThumbnailPanel: FloatingPanel {
     private var monitors: [Any] = []
 
     static func show(_ s: ShotSession) {
+        if FrontEnd.shared != nil { ThumbnailLink.show(s); return }
         current?.dismiss()
         let p = ThumbnailPanel(session: s)
         current = p
@@ -172,18 +179,23 @@ final class ThumbnailPanel: FloatingPanel {
         contentView = root
         iv.onClick = { [weak self] in self?.edit() }
 
+        monitors = Self.closeMonitors { [weak self] in self?.dismiss() }
+    }
+
+    /// Watches for the click or key that closes the thumbnail, as chosen in Settings.
+    static func closeMonitors(_ close: @escaping @MainActor () -> Void) -> [Any] {
+        var monitors: [Any?] = []
         switch Prefs.thumbnailClose {
         case .clickOutside:
-            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dismiss() }
-            } as Any)
+            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { _ in MainActor.assumeIsolated { close() } })
             fallthrough
         case .esc:
-            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
-                if e.keyCode == 53 { MainActor.assumeIsolated { self?.dismiss() } }
-            } as Any)
+            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { e in
+                if e.keyCode == 53 { MainActor.assumeIsolated { close() } }
+            })
         case .closeButton: break
         }
+        return monitors.compactMap { $0 }
     }
 
     func dismiss() {
@@ -193,18 +205,29 @@ final class ThumbnailPanel: FloatingPanel {
         if ThumbnailPanel.current === self { ThumbnailPanel.current = nil }
     }
 
-    @objc private func copyImage() { Output.copyWithToast(session); dismiss() }
-    @objc private func save() {
-        let s = session
-        guard let folder = Output.chooseFolderIfNeeded() else { return }
+    static func run(_ action: String, on s: ShotSession, dismiss: () -> Void) {
+        switch action {
+        case "copy": Output.copyWithToast(s)
+        case "save":
+            guard let folder = Output.chooseFolderIfNeeded() else { return }
+            Task { if let u = await Output.save(s, to: folder) { Toast.show("Saved", detail: u.lastPathComponent) } }
+        case "ocr": Task { if let i = Renderer.export(s) { await TextRecognition.copyText(from: i) } }
+        case "pin": PinWindow.show(s)
+        case "upload": Output.upload(s)
+        case "edit": EditorWindowController.shared.open(s)
+        default: break
+        }
         dismiss()
-        Task { if let u = await Output.save(s, to: folder) { Toast.show("Saved", detail: u.lastPathComponent) } }
     }
-    @objc private func ocr() { let s = session; dismiss(); Task { if let i = Renderer.export(s) { await TextRecognition.copyText(from: i) } } }
-    @objc private func pin() { PinWindow.show(session); dismiss() }
-    @objc private func upload() { Output.upload(session); dismiss() }
-    @objc private func edit() { EditorWindowController.shared.open(session); dismiss() }
-    @objc private func close_() { dismiss() }
+
+    private func run(_ action: String) { Self.run(action, on: session) { dismiss() } }
+    @objc private func copyImage() { run("copy") }
+    @objc private func save() { run("save") }
+    @objc private func ocr() { run("ocr") }
+    @objc private func pin() { run("pin") }
+    @objc private func upload() { run("upload") }
+    @objc private func edit() { run("edit") }
+    @objc private func close_() { run("close") }
 }
 
 /// Image view that starts a file drag (PNG written on demand) and reports plain clicks.

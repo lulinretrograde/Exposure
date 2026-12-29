@@ -8,6 +8,11 @@ enum HistoryWindow {
     private static let model = HistoryModel()
 
     static func show(uploads: Bool = false) {
+        if let f = FrontEnd.shared {
+            HistoryTextIndexer.shared.wake()
+            f.send("history", uploads ? "uploads" : "captures")
+            return
+        }
         model.showUploads = uploads
         if controller == nil {
             let host = NSHostingController(rootView: HistoryView(model: model))

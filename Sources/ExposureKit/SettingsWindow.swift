@@ -11,6 +11,10 @@ enum SettingsWindow {
     private static var tabs: NSTabViewController?
 
     static func show(tab: Tab? = nil) {
+        if let f = FrontEnd.shared {
+            f.send("settings", tab.map { "\($0)" } ?? "")
+            return
+        }
         if controller == nil { build() }
         if let tab { tabs?.selectedTabViewItemIndex = tab.rawValue }
         Activation.windowOpened()
@@ -138,9 +142,7 @@ private struct SavingSettings: View {
     @ObservedObject private var m = SavingModel.shared
 
     var preview: String {
-        var c = FileNaming.Context()
-        c.app = "Safari"; c.window = "Start Page"; c.width = 2880; c.height = 1800; c.counter = 1
-        return FileNaming.name(template: template, context: c) + "." + (SaveFormat(rawValue: format) ?? .png).fileExtension
+        SavingModel.example(template: template, format: SaveFormat(rawValue: format) ?? .png)
     }
 
     var body: some View {
@@ -149,13 +151,7 @@ private struct SavingSettings: View {
                 LabeledContent("Folder") {
                     HStack {
                         Text((m.folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                        Button("Choose…") {
-                            let p = NSOpenPanel()
-                            p.canChooseDirectories = true
-                            p.canChooseFiles = false
-                            p.canCreateDirectories = true
-                            if p.runModal() == .OK, let u = p.url { Prefs.saveFolder = u; m.folder = u.path }
-                        }
+                        Button("Choose…") { m.choose() }
                     }
                 }
                 Picker("Format", selection: $format) {
@@ -210,12 +206,11 @@ private struct DestinationSettings: View {
                         Spacer()
                         Button("Edit") { m.edit(u) }.controlSize(.small)
                         Button {
-                            exportUploader(u)
+                            DestinationActions.export(u)
                         } label: { Image(systemName: "square.and.arrow.up") }
                             .buttonStyle(.borderless).help("Export as .sxcu")
                         Button {
-                            if case .custom(u.id) = svc.destination { svc.destination = nil }
-                            svc.uploaders.removeAll { $0.id == u.id }
+                            DestinationActions.remove(u)
                         } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).help("Remove")
                     }
@@ -238,7 +233,7 @@ private struct DestinationSettings: View {
                         }
                     }
                     .fixedSize()
-                    Button("Import .sxcu…") { importSXCU() }
+                    Button("Import .sxcu…") { DestinationActions.importFiles() }
                 }
             } header: { Text("Custom uploaders") } footer: {
                 Text("Compatible with ShareX custom uploader files.").foregroundStyle(.secondary)
@@ -269,14 +264,17 @@ private struct DestinationSettings: View {
             } cancel: { m.editor = nil }
         }
     }
+}
 
-    private func importSXCU() {
+@MainActor
+enum DestinationActions {
+    static func importFiles() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [UTType(filenameExtension: "sxcu") ?? .json, .json]
         p.allowsMultipleSelection = true
         guard p.runModal() == .OK else { return }
         for u in p.urls {
-            do { _ = try svc.importSXCU(u) } catch {
+            do { _ = try UploadService.shared.importSXCU(u) } catch {
                 let a = NSAlert()
                 a.messageText = "Could not import \(u.lastPathComponent)"
                 a.informativeText = error.localizedDescription
@@ -285,11 +283,42 @@ private struct DestinationSettings: View {
         }
     }
 
-    private func exportUploader(_ u: CustomUploader) {
+    static func export(_ u: CustomUploader) {
         let p = NSSavePanel()
         p.nameFieldStringValue = u.displayName + ".sxcu"
         guard p.runModal() == .OK, let url = p.url, let d = try? u.exportSXCU() else { return }
         try? d.write(to: url)
+    }
+
+    static func remove(_ u: CustomUploader) {
+        let svc = UploadService.shared
+        if case .custom(u.id) = svc.destination { svc.destination = nil }
+        svc.uploaders.removeAll { $0.id == u.id }
+    }
+}
+
+/// The uploader form in a window of its own, for a front end that has no form for it.
+@MainActor
+enum UploaderEditorWindow {
+    private static var window: NSWindow?
+
+    static func show(_ u: CustomUploader) {
+        window?.close()
+        let close = { window?.close(); window = nil; Activation.windowClosed() }
+        let form = UploaderEditor(m: UploaderEditorModel(u), save: { updated in
+            let svc = UploadService.shared
+            if let i = svc.uploaders.firstIndex(where: { $0.id == updated.id }) { svc.uploaders[i] = updated }
+            close()
+        }, cancel: close)
+        let host = NSHostingController(rootView: form)
+        host.title = "Uploader"
+        let w = NSWindow(contentViewController: host)
+        w.styleMask = [.titled]
+        w.isReleasedWhenClosed = false
+        window = w
+        Activation.windowOpened()
+        w.center()
+        w.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -468,6 +497,20 @@ final class GeneralModel: ObservableObject {
 final class SavingModel: ObservableObject {
     static let shared = SavingModel()
     @Published var folder = Prefs.saveFolder?.path ?? "Not chosen"
+
+    func choose() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        if p.runModal() == .OK, let u = p.url { Prefs.saveFolder = u; folder = u.path }
+    }
+
+    static func example(template: String, format: SaveFormat) -> String {
+        var c = FileNaming.Context()
+        c.app = "Safari"; c.window = "Start Page"; c.width = 2880; c.height = 1800; c.counter = 1
+        return FileNaming.name(template: template, context: c) + "." + format.fileExtension
+    }
 }
 
 @MainActor

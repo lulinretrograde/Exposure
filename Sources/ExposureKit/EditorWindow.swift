@@ -48,7 +48,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     /// Uses a window made elsewhere, with the canvas already inside it.
-    func adopt(_ w: NSWindow) { window = w }
+    func adopt(_ w: NSWindow) {
+        window = w
+        w.titleVisibility = .hidden
+        // It exists from launch on, hidden, and would be listed before there is anything in it.
+        w.isExcludedFromWindowsMenu = true
+        w.setFrameAutosaveName("EditorWindow")
+    }
+
+    /// The close button of an adopted window. It is only hidden, so the next capture shows it at once.
+    func hideAdopted() {
+        window?.orderOut(nil)
+        windowWillClose(Notification(name: NSWindow.willCloseNotification))
+    }
 
     // MARK: Layout
 
@@ -343,6 +355,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
         }
         if let m = c.marquee { parts.append("Selection \(c.sizeLabel(m.width, m.height))") }
         parts.append("\(Int(c.zoomPercent.rounded())) %")
+        if let f = FrontEnd.shared {
+            f.send("status", json: ["left": parts.joined(separator: "     "), "size": "\(Int(s.imageSize.width)) × \(Int(s.imageSize.height))",
+                                    "contrast": c.marquee.flatMap { c.contrastText(for: $0) } ?? ""])
+            return
+        }
         statusLeft.stringValue = parts.joined(separator: "     ")
         let size = s.imageSize
         sizeButton.title = "\(Int(size.width)) × \(Int(size.height))"
@@ -350,6 +367,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     func canvasSelectionChanged(_ c: CanvasView) {
+        if let f = FrontEnd.shared {
+            let a = c.selectedAnnotation
+            let color = a?.color ?? c.customColor ?? RGBAColor.palette[min(max(Prefs.colorIndex, 0), 7)]
+            f.send("tools", json: [
+                "tool": c.tool.rawValue, "color": Self.hex(color), "width": a?.strokeWidth ?? Prefs.strokeWidth,
+                "fill": (a?.fill ?? .outline).rawValue, "dashed": a?.dashed ?? false,
+                "hand": a.map { $0.handDrawnSeed != nil } ?? Prefs.handDrawn, "object": a != nil,
+            ])
+            canvasStatusChanged(c)
+            return
+        }
         if let seg = toolControl, let i = Tool.allCases.firstIndex(of: c.tool) { seg.selectedSegment = i }
         updateColorButton()
         if let a = c.selectedAnnotation { selectWidth(a.strokeWidth) } else { selectWidth(Prefs.strokeWidth) }
@@ -453,9 +481,32 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     @objc func widthChanged(_ sender: NSPopUpButton) {
-        guard let w = sender.selectedItem?.representedObject as? Double else { return }
+        if let w = sender.selectedItem?.representedObject as? Double { setWidth(w) }
+    }
+
+    func setWidth(_ w: Double) {
         Prefs.strokeWidth = w
         canvas.applyStyle(width: w)
+    }
+
+    static func hex(_ c: RGBAColor) -> String { NSColor(cgColor: c.cgColor)?.hexString.lowercased() ?? "#000000" }
+
+    func setColor(hex: String) {
+        guard let c = ColorMath.parseHex(hex) else { return }
+        let rgba = RGBAColor(Double(c.r) / 255, Double(c.g) / 255, Double(c.b) / 255)
+        if let i = RGBAColor.palette.firstIndex(where: { Self.hex($0) == Self.hex(rgba) }) {
+            Prefs.colorIndex = i
+            canvas.customColor = nil
+            canvas.applyStyle(color: RGBAColor.palette[i])
+        } else {
+            canvas.customColor = rgba
+            canvas.applyStyle(color: rgba)
+        }
+    }
+
+    @objc func share(_ sender: Any?) {
+        guard let s = session, let url = Output.temporaryFile(s) else { return }
+        NSSharingServicePicker(items: [url]).show(relativeTo: NSRect(x: canvas.bounds.maxX - 40, y: 0, width: 1, height: 1), of: canvas, preferredEdge: .minY)
     }
 
     @objc func fillChosen(_ sender: NSMenuItem) {
