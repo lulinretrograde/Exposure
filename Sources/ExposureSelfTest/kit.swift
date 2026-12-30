@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Network
 import ExposureCore
 @testable import ExposureKit
@@ -6,6 +7,8 @@ import ExposureCore
 /// Checks for the app library. They run on the main thread with throwaway folders and never touch real data.
 @MainActor
 enum KitChecks {
+    static func expectEqual<T: Equatable>(_ a: T, _ b: T) throws { try expect(a == b, "\(a) is not \(b)") }
+
     static func tempFolder() -> URL {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("ExposureSelfTest-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -225,6 +228,50 @@ enum KitChecks {
         }
         // Not a check by itself: EXPOSURE_UI_SHOTS=<folder> writes pictures of the windows to look at.
         if let dir = ProcessInfo.processInfo.environment["EXPOSURE_UI_SHOTS"] { shots(URL(fileURLWithPath: dir)) }
+        check("front end: every capture row has a chord Coffee can read") {
+            let cs = UInt32(cmdKey | shiftKey)
+            try expectEqual(Shortcut(keyCode: UInt32(kVK_ANSI_2), modifiers: cs).chord, "shift-cmd-2")
+            try expectEqual(Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)).chord, "ctrl-alt-space")
+            try expectEqual(Shortcut(keyCode: UInt32(kVK_F5), modifiers: 0).chord, "f5")
+            try expectEqual(Shortcut(keyCode: UInt32(kVK_F13), modifiers: 0).chord, "")
+        }
+        check("front end: settings arrive whole and changes are stored") {
+            @MainActor func values() throws -> [String: Any] {
+                let text = FrontEndCalls.run("settings", "") ?? ""
+                return try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] ?? [:]
+            }
+            let before = Prefs.d.object(forKey: Prefs.Key.saveFormat), limit = Prefs.d.object(forKey: Prefs.Key.historyLimit)
+            defer { Prefs.d.set(before, forKey: Prefs.Key.saveFormat); Prefs.d.set(limit, forKey: Prefs.Key.historyLimit) }
+            _ = FrontEndCalls.run("set", #"{"key":"save.format","value":"heic"}"#)
+            _ = FrontEndCalls.run("set", #"{"key":"history.limit","value":250.0}"#)
+            _ = FrontEndCalls.run("set", #"{"key":"not.a.setting","value":1}"#)
+            let v = try values()
+            try expectEqual(v["save.format"] as? String, "heic")
+            try expect((v["example"] as? String)?.hasSuffix(".heic") == true, "the example follows the format")
+            try expectEqual(Prefs.historyLimit, 250)
+            try expect(Prefs.d.object(forKey: "not.a.setting") == nil, "unknown keys are not written")
+        }
+        check("front end: the history list filters and names a replaced thumbnail anew") {
+            let h = HistoryStore.shared
+            h.clear()
+            defer { h.clear() }
+            let s = session()
+            s.document.sourceApp = "Safari"
+            h.store(s)
+            try flush(h)
+            @MainActor func entries(_ q: String) throws -> [[String: Any]] {
+                let o = try JSONSerialization.jsonObject(with: Data((FrontEndCalls.run("history", q) ?? "").utf8)) as? [String: Any]
+                return o?["entries"] as? [[String: Any]] ?? []
+            }
+            let first = try entries("{}").first?["thumb"] as? String ?? ""
+            try expect(FileManager.default.fileExists(atPath: first), "the thumbnail exists")
+            try expectEqual(try entries(#"{"app":"Mail"}"#).count, 0)
+            s.edit { $0.applyPixels { Redaction.pixelate(&$0, IntRect(x: 0, y: 0, width: 20, height: 20)) } }
+            h.store(s)
+            try flush(h)
+            let second = try entries(#"{"search":"safari"}"#).first?["thumb"] as? String ?? ""
+            try expect(second != first && FileManager.default.fileExists(atPath: second), "another path to the same file")
+        }
         check("undo: raster steps are capped by memory, drawing steps by count") {
             let s = session()
             for i in 0..<300 { s.edit { $0.document.sourceWindow = "\(i)" } }
