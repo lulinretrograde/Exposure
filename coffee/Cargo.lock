@@ -4,9 +4,10 @@ version = 4
 
 [[package]]
 name = "exposure-coffee"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "instant-coffee",
+ "instant-coffee-settings",
 ]
 
 [[package]]
@@ -14,3 +15,12 @@ name = "instant-coffee"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b3e5184101962979bf820e399fe772dcce040251ccab16b1b280fbd0774fc0b"
+
+[[package]]
+name = "instant-coffee-settings"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e30ce9d15f921a53636dd24291a43fe916966ed6720166cb48309134f740e27"
+dependencies = [
+ "instant-coffee",
+]
