@@ -25,6 +25,8 @@ swift run ExposureSelfTest stitch    # only checks whose name contains "stitch"
 scripts/bundle.sh                    # release build -> build/Exposure.app (ad-hoc signed)
 scripts/bundle.sh --debug --run      # debug bundle and launch
 scripts/bundle.sh --install          # copy to /Applications (TCC permissions bind to path + signature)
+scripts/bundle-coffee.sh --run       # Coffee edition with its own app ID and data folder (needs ~/.cargo/bin/cargo)
+swift run -c release ExposureBench   # timings of the slow image operations; compare before and after a change
 swift scripts/make-icon.swift        # regenerate Resources/AppIcon.icns
 ```
 
@@ -32,11 +34,13 @@ Set `EXPOSURE_SIGN_IDENTITY` to a real certificate to keep the Screen Recording 
 
 ## Architecture
 
-Three SwiftPM targets:
+SwiftPM targets, plus the Rust crate in `coffee/`:
 
 - `ExposureCore`: pure logic with no AppKit. Everything testable lives here: `PixelBuffer` (RGBA8, top-left origin), `ImageAnalysis` (auto-adjust, object pick, ruler, pipette, contrast pair), `ColorMath` (OKLCH, WCAG, APCA), `Redaction` (pixelate with noise, erase with flat/gradient/inpaint fill), `Stitcher` + `StitchAccumulator` (scroll capture offsets, sticky header/footer), `TextLayout` (OCR line/paragraph rebuild), `FileNaming`, `SigV4` + `S3Config`, `CustomUploader` + `UploaderTemplate` (the `.sxcu` format and its `{json:}`/`{regex:}`/`{header:}` language), `URLCommand`, and the document model.
-- `Exposure`: the AppKit app.
-- `ExposureSelfTest`: an executable of `check(...)` assertions over the core. Add a check for any new core behaviour.
+- `ExposureKit`: the whole AppKit app as a library, also linked statically into the Coffee edition.
+- `Exposure`: the executable, only `ExposureApp.run()`.
+- `ExposureBench`: timings, printed as a table.
+- `ExposureSelfTest`: an executable of `check(...)` assertions over the core and, in `kit.swift`, the app library (debug builds only, as it uses `@testable`). Add a check for any new behaviour. `EXPOSURE_UI_SHOTS=<folder>` makes it write pictures of the windows.
 
 Central model: every capture becomes a `ShotSession` (app target) holding a `ShotDocument` (core, Codable: annotations, backdrop, metadata) plus the base `CGImage` and overlay images. Annotations are kept separate from pixels so they stay editable after rotation and when reopened from history. Coordinates in the document are image pixels, y down. Raster operations (crop, pixelate, erase, resize, rotate, merge) replace the base image on purpose so hidden content cannot be recovered. Undo is a stack of whole `ShotSession.State` snapshots (`edit {}` for one-shot changes, `checkpoint()` at mouse-down for drags).
 
@@ -47,3 +51,14 @@ Flow of a capture: `HotkeyCenter` (Carbon `RegisterEventHotKey`, no Accessibilit
 `EditorWindowController` is a single reused window created at launch (fast first show). `CanvasView` owns zoom/pan, the selection marquee, tools, keyboard handling and the ruler/guide/pipette; `KeyBindings` is the one table of editor keys (also feeds the help overlay). The app runs as `.accessory` and switches to `.regular` while one of its windows is open (`AppDelegate.updateActivationPolicy`).
 
 Persistence: preferences in `UserDefaults` via `Prefs` (SwiftUI settings bind the same keys with `@AppStorage`); S3 secret in the keychain; custom uploaders, upload records and history under `~/Library/Application Support/Exposure/`.
+
+### Coffee edition (`coffee/`)
+
+Coffee (https://instant.coffee, crate `instant-coffee`, pinned exactly because its API still moves) draws the editor's toolbar, options and status bar, history, settings, toasts, thumbnail, menus and the menu bar item. Everything else is `ExposureKit`, built by `coffee/build.rs` as a static library and called through the C functions in `CInterface.swift`:
+
+- Rust to Swift: `engine::call("name", "argument")` runs `FrontEndCalls.run`. Answers are JSON. Use `engine::later` for anything that may open a panel or alert: a modal loop started inside a Coffee handler freezes every window.
+- Swift to Rust: `FrontEnd.shared?.send(event, payload)` ends in `App::event` in `main.rs`. `FrontEnd.shared` is nil in the AppKit edition; that check is how shared code picks who draws a window.
+- The editor window belongs to Coffee but is adopted by `EditorWindowController`, so `.standard(..)` menu rows reach the controller through the responder chain.
+- A new setting needs a row in both `SettingsWindow.swift` and `coffee/src/settings.rs`, and its key in `SettingsLink.plain`.
+
+Coffee's licence asks for a public "Made with Coffee" credit with the address (README, About) and for its line to stay in the binary (`bundle-coffee.sh` checks). Useful while testing: `EXPOSURE_NO_PROMPT=1` skips the permission question, `EXPOSURE_TIME_LAUNCH=1` prints the launch time, `COFFEE_INSPECT=1` lets the `coffee` command line tool inspect a release build. Unbundled binaries keep their data in `Exposure Development`.
