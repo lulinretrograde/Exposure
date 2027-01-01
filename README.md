@@ -13,6 +13,12 @@ A screenshot tool for macOS that lives in the menu bar. Capture an area, a windo
 
 Press `?` in the editor for all shortcuts.
 
+## Download
+
+Get a zip from [Releases](https://github.com/lulinretrograde/Exposure/releases), unpack it and move Exposure to Applications. The builds need a Mac with Apple silicon and macOS 14 or later. Pick `Exposure` unless you want to try the Coffee edition described below.
+
+The builds are not notarized by Apple, so macOS blocks the first launch. Open the app once, then go to System Settings, Privacy & Security, and click Open Anyway. After an update, macOS may ask for the Screen Recording permission again.
+
 ## Building
 
 Requires macOS 14 or later and Swift 5.10 or later. Command Line Tools are enough.

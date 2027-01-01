@@ -18,6 +18,8 @@ for arg in "$@"; do
   esac
 done
 
+# Panic messages would otherwise carry the builder's home folder into the app.
+export RUSTFLAGS="--remap-path-prefix=$HOME=~"
 (cd coffee && cargo build --release --locked)
 
 name="Exposure Coffee Dev"
